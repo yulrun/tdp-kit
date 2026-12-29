@@ -243,18 +243,26 @@ export function resolveBorderSide(
 export function getBorderSideWeight(side: SCellBorderSide): SBorderWeight {
   if (side.weight) return side.weight;
   if (side.style === 'thick') return 'thick';
-  if (side.style === 'medium') return 'medium';
+  if (side.style === 'medium' || side.style === 'slantDashDot') return 'medium';
   return 'thin';
 }
 
 export function formatBorderSideCss(side?: SCellBorderSide): string | undefined {
   if (!side) return undefined;
   const color = side.color ?? '#000000';
+  if (side.style === 'hair') {
+    return `1px dotted ${color}`;
+  }
   const weight = getBorderSideWeight(side);
   const cssStyle =
-    side.style === 'dashed' || side.style === 'dotted' || side.style === 'double'
-      ? side.style
-      : 'solid';
+    side.style === 'dashed' ||
+    side.style === 'dashDot' ||
+    side.style === 'dashDotDot' ||
+    side.style === 'slantDashDot'
+      ? 'dashed'
+      : side.style === 'dotted' || side.style === 'double'
+        ? side.style
+        : 'solid';
   const px =
     cssStyle === 'double'
       ? weight === 'thick'

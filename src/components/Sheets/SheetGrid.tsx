@@ -13,6 +13,11 @@ import {
 import { createPortal } from 'react-dom';
 import { ArrowDownZA, ArrowUpAZ, ChevronDown, Filter, X } from 'lucide-react';
 import {
+  computeQuadrantBorderLayout,
+  getEffectiveCellStyleId,
+  type QuadrantBorderLayout,
+} from '@/core/sheets/borderLayout';
+import {
   cellKey,
   colToLetter,
   formatA1,
@@ -37,8 +42,10 @@ import {
   buildMergeLookup,
   COL_HEADER_HEIGHT_PX,
   computeVirtualDimensions,
+  expandRangeForMerges,
   findVisibleRange,
   getColWidthPx,
+  getMergeContainingCell,
   getRowHeightPx,
   MAX_COL_WIDTH_PX,
   MAX_ROW_HEIGHT_PX,
@@ -48,17 +55,14 @@ import {
   pxToRowHeightPt,
   resolveCellToMergeOrigin,
   ROW_HEADER_WIDTH_PX,
+  stepSelectionCell,
 } from '@/core/sheets/gridGeometry';
 import { formatCellValueWithStyle } from '@/core/sheets/numberFormat';
 import { BLANK_FILTER_TOKEN } from '@/core/sheets/sortFilter';
-import {
-  formatBorderSideCss,
-} from '@/core/sheets/styleUtils';
 import { DEFAULT_CELL_STYLE, getWorksheetUsedBounds } from '@/core/sheets/workbookFactory';
 import type { FormulaAuditState } from '@/store/useSheetStore';
 import type {
   SAutoFilterColumn,
-  SCellBorderSide,
   SCellRef,
   SCellStyle,
   SMergedRange,
@@ -132,10 +136,6 @@ function isSafeHyperlinkUrl(raw: string): boolean {
   return /^(https?:\/\/|mailto:)/i.test(raw.trim());
 }
 
-function mapBorderCss(side?: SCellBorderSide): string | undefined {
-  return formatBorderSideCss(side);
-}
-
 function buildCellStyleCss(style: SCellStyle | undefined, zoom: number): CSSProperties {
   if (!style) return {};
   const css: CSSProperties = {};
@@ -162,15 +162,6 @@ function buildCellStyleCss(style: SCellStyle | undefined, zoom: number): CSSProp
   if (style.alignment?.vertical === 'top') css.alignItems = 'flex-start';
   else if (style.alignment?.vertical === 'middle') css.alignItems = 'center';
   else if (style.alignment?.vertical === 'bottom') css.alignItems = 'flex-end';
-
-  const bt = mapBorderCss(style.borders?.top);
-  const br = mapBorderCss(style.borders?.right);
-  const bb = mapBorderCss(style.borders?.bottom);
-  const bl = mapBorderCss(style.borders?.left);
-  if (bt) css.borderTop = bt;
-  if (br) css.borderRight = br;
-  if (bb) css.borderBottom = bb;
-  if (bl) css.borderLeft = bl;
 
   return css;
 }
@@ -284,6 +275,7 @@ export function SheetGrid({
 
   useEffect(() => {
     setFilterPopover(null);
+    shiftFocusRef.current = null;
   }, [workbookId, worksheet.id]);
 
   // Pointer drag state held in refs for smooth updates without stale closures
@@ -292,6 +284,10 @@ export function SheetGrid({
     anchorRow: number;
     anchorCol: number;
   } | null>(null);
+  const shiftFocusRef = useRef<SCellRef | null>(null);
+  useEffect(() => {
+    shiftFocusRef.current = null;
+  }, [activeCell.row, activeCell.col]);
   const fillDragRef = useRef<{ source: SRangeRef } | null>(null);
   const formatPainterActiveRef = useRef(formatPainterActive);
   formatPainterActiveRef.current = formatPainterActive;
@@ -443,6 +439,96 @@ export function SheetGrid({
         COL_OVERSCAN,
       ),
     [colLayout, viewport.scrollLeft, viewport.width, leftBandW, frozenCols],
+  );
+
+  const mainBorderLayout = useMemo(
+    () =>
+      computeQuadrantBorderLayout({
+        worksheet,
+        styles: workbook.styles,
+        rowOffsets: rowLayout.offsets,
+        colOffsets: colLayout.offsets,
+        rowCount,
+        colCount,
+        startRow: visRows.start,
+        endRow: visRows.end,
+        startCol: visCols.start,
+        endCol: visCols.end,
+        zoom,
+        mergeLookup,
+        minRow: frozenRows,
+        minCol: frozenCols,
+      }),
+    [worksheet, workbook.styles, rowLayout.offsets, colLayout.offsets, rowCount, colCount, visRows.start, visRows.end, visCols.start, visCols.end, zoom, mergeLookup, frozenRows, frozenCols],
+  );
+
+  const topBorderLayout = useMemo(
+    () =>
+      frozenRows > 0
+        ? computeQuadrantBorderLayout({
+            worksheet,
+            styles: workbook.styles,
+            rowOffsets: rowLayout.offsets,
+            colOffsets: colLayout.offsets,
+            rowCount,
+            colCount,
+            startRow: 0,
+            endRow: frozenRows - 1,
+            startCol: visCols.start,
+            endCol: visCols.end,
+            zoom,
+            mergeLookup,
+            minCol: frozenCols,
+            clampEndRow: true,
+          })
+        : null,
+    [worksheet, workbook.styles, rowLayout.offsets, colLayout.offsets, rowCount, colCount, frozenRows, frozenCols, visCols.start, visCols.end, zoom, mergeLookup],
+  );
+
+  const topLeftBorderLayout = useMemo(
+    () =>
+      frozenRows > 0 && frozenCols > 0
+        ? computeQuadrantBorderLayout({
+            worksheet,
+            styles: workbook.styles,
+            rowOffsets: rowLayout.offsets,
+            colOffsets: colLayout.offsets,
+            rowCount,
+            colCount,
+            startRow: 0,
+            endRow: frozenRows - 1,
+            startCol: 0,
+            endCol: frozenCols - 1,
+            zoom,
+            mergeLookup,
+            clampEndRow: true,
+            clampEndCol: true,
+          })
+        : null,
+    [worksheet, workbook.styles, rowLayout.offsets, colLayout.offsets, rowCount, colCount, frozenRows, frozenCols, zoom, mergeLookup],
+  );
+
+  const leftBorderLayout = useMemo(
+    () =>
+      frozenCols > 0
+        ? computeQuadrantBorderLayout({
+            worksheet,
+            styles: workbook.styles,
+            rowOffsets: rowLayout.offsets,
+            colOffsets: colLayout.offsets,
+            rowCount,
+            colCount,
+            startRow: visRows.start,
+            endRow: visRows.end,
+            startCol: 0,
+            endCol: frozenCols - 1,
+            zoom,
+            mergeLookup,
+            minRow: frozenRows,
+            clampEndCol: true,
+          })
+        : null,
+    [worksheet, workbook.styles, rowLayout.offsets, colLayout.offsets, rowCount, colCount, visRows.start, visRows.end, frozenRows, frozenCols, zoom, mergeLookup],
   );
 
   const scrollToCell = useCallback(
@@ -713,13 +799,14 @@ export function SheetGrid({
         });
         onSelect({ row: sel.anchorRow, col: 0 }, range);
       } else {
-        const range = normalizeRange({
+        const rawRange = normalizeRange({
           startRow: sel.anchorRow,
           startCol: sel.anchorCol,
           endRow: hit.row,
           endCol: hit.col,
         });
-        onSelect({ row: sel.anchorRow, col: sel.anchorCol }, range);
+        const expanded = expandRangeForMerges(rawRange, worksheet.merges);
+        onSelect({ row: sel.anchorRow, col: sel.anchorCol }, expanded);
       }
     };
 
@@ -980,20 +1067,26 @@ export function SheetGrid({
     focusGrid();
 
     if (e.shiftKey) {
-      const range = normalizeRange({
-        startRow: activeCell.row,
-        startCol: activeCell.col,
-        endRow: origin.row,
-        endCol: origin.col,
-      });
-      onSelect(activeCell, range);
+      shiftFocusRef.current = origin;
+      const anchorOrigin = resolveCellToMergeOrigin(activeCell.row, activeCell.col, mergeLookup);
+      const range = expandRangeForMerges(
+        normalizeRange({
+          startRow: anchorOrigin.row,
+          startCol: anchorOrigin.col,
+          endRow: origin.row,
+          endCol: origin.col,
+        }),
+        worksheet.merges,
+      );
+      onSelect(anchorOrigin, range);
       selectingRef.current = {
         mode: 'cells',
-        anchorRow: activeCell.row,
-        anchorCol: activeCell.col,
+        anchorRow: anchorOrigin.row,
+        anchorCol: anchorOrigin.col,
       };
     } else {
-      const merge = mergeLookup.origins.get(cellKey(origin.row, origin.col));
+      shiftFocusRef.current = null;
+      const merge = getMergeContainingCell(origin.row, origin.col, mergeLookup);
       const range: SRangeRef = merge
         ? {
             startRow: merge.startRow,
@@ -1017,8 +1110,20 @@ export function SheetGrid({
   };
 
   const handleCellDoubleClick = (rowIdx: number, colIdx: number) => {
+    shiftFocusRef.current = null;
     const origin = resolveCellToMergeOrigin(rowIdx, colIdx, mergeLookup);
-    onSelect(origin);
+    const merge = getMergeContainingCell(origin.row, origin.col, mergeLookup);
+    onSelect(
+      origin,
+      merge
+        ? {
+            startRow: merge.startRow,
+            startCol: merge.startCol,
+            endRow: merge.endRow,
+            endCol: merge.endCol,
+          }
+        : undefined,
+    );
     onStartCellEdit();
   };
 
@@ -1188,21 +1293,25 @@ export function SheetGrid({
     }
 
     const moveSelection = (nextRow: number, nextCol: number, extend: boolean) => {
-      const origin = resolveCellToMergeOrigin(
-        Math.max(0, Math.min(rowCount - 1, nextRow)),
-        Math.max(0, Math.min(colCount - 1, nextCol)),
-        mergeLookup,
-      );
+      const clampedRow = Math.max(0, Math.min(rowCount - 1, nextRow));
+      const clampedCol = Math.max(0, Math.min(colCount - 1, nextCol));
+      const origin = resolveCellToMergeOrigin(clampedRow, clampedCol, mergeLookup);
       if (extend) {
-        const range = normalizeRange({
-          startRow: activeCell.row,
-          startCol: activeCell.col,
-          endRow: origin.row,
-          endCol: origin.col,
-        });
-        onSelect(activeCell, range);
+        shiftFocusRef.current = origin;
+        const anchorOrigin = resolveCellToMergeOrigin(activeCell.row, activeCell.col, mergeLookup);
+        const range = expandRangeForMerges(
+          normalizeRange({
+            startRow: anchorOrigin.row,
+            startCol: anchorOrigin.col,
+            endRow: origin.row,
+            endCol: origin.col,
+          }),
+          worksheet.merges,
+        );
+        onSelect(anchorOrigin, range);
       } else {
-        const merge = mergeLookup.origins.get(cellKey(origin.row, origin.col));
+        shiftFocusRef.current = null;
+        const merge = getMergeContainingCell(origin.row, origin.col, mergeLookup);
         onSelect(
           origin,
           merge
@@ -1218,16 +1327,24 @@ export function SheetGrid({
       scrollToCell(origin.row, origin.col);
     };
 
-    const currentFocusRow = e.shiftKey
-      ? activeCell.row === normSelection.startRow
-        ? normSelection.endRow
-        : normSelection.startRow
-      : activeCell.row;
-    const currentFocusCol = e.shiftKey
-      ? activeCell.col === normSelection.startCol
-        ? normSelection.endCol
-        : normSelection.startCol
-      : activeCell.col;
+    const getCurrentFocus = (): SCellRef => {
+      if (e.shiftKey) {
+        if (shiftFocusRef.current) return shiftFocusRef.current;
+        return {
+          row:
+            activeCell.row === normSelection.startRow
+              ? normSelection.endRow
+              : normSelection.startRow,
+          col:
+            activeCell.col === normSelection.startCol
+              ? normSelection.endCol
+              : normSelection.startCol,
+        };
+      }
+      return activeCell;
+    };
+
+    const currentFocus = getCurrentFocus();
 
     if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'ArrowLeft' || key === 'ArrowRight') {
       e.preventDefault();
@@ -1236,27 +1353,61 @@ export function SheetGrid({
       if (mod) {
         const target = computeJumpTarget(
           worksheet,
-          { row: currentFocusRow, col: currentFocusCol },
+          currentFocus,
           dR,
           dC,
           rowCount - 1,
           colCount - 1,
         );
         moveSelection(target.row, target.col, e.shiftKey);
+      } else if (e.shiftKey) {
+        const nextFocus = stepSelectionCell(
+          currentFocus,
+          dR,
+          dC,
+          rowCount - 1,
+          colCount - 1,
+          mergeLookup,
+        );
+        moveSelection(nextFocus.row, nextFocus.col, true);
       } else {
-        moveSelection(currentFocusRow + dR, currentFocusCol + dC, e.shiftKey);
+        const next = stepSelectionCell(
+          activeCell,
+          dR,
+          dC,
+          rowCount - 1,
+          colCount - 1,
+          mergeLookup,
+        );
+        moveSelection(next.row, next.col, false);
       }
       return;
     }
 
     if (key === 'Tab') {
       e.preventDefault();
-      moveSelection(activeCell.row, activeCell.col + (e.shiftKey ? -1 : 1), false);
+      const next = stepSelectionCell(
+        activeCell,
+        0,
+        e.shiftKey ? -1 : 1,
+        rowCount - 1,
+        colCount - 1,
+        mergeLookup,
+      );
+      moveSelection(next.row, next.col, false);
       return;
     }
     if (key === 'Enter') {
       e.preventDefault();
-      moveSelection(activeCell.row + (e.shiftKey ? -1 : 1), activeCell.col, false);
+      const next = stepSelectionCell(
+        activeCell,
+        e.shiftKey ? -1 : 1,
+        0,
+        rowCount - 1,
+        colCount - 1,
+        mergeLookup,
+      );
+      moveSelection(next.row, next.col, false);
       return;
     }
     if (key === 'Home') {
@@ -1284,6 +1435,7 @@ export function SheetGrid({
     colIdx: number,
     topPx: number,
     leftPx: number,
+    borderLayout?: QuadrantBorderLayout | null,
   ) => {
     const key = cellKey(rowIdx, colIdx);
     if (mergeLookup.coveredToOrigin.has(key)) return null;
@@ -1298,8 +1450,9 @@ export function SheetGrid({
     if (widthPx <= 0 || heightPx <= 0) return null;
 
     const cell = worksheet.cells[key];
-    const style = cell?.styleId
-      ? workbook.styles[cell.styleId] ?? DEFAULT_CELL_STYLE
+    const effectiveStyleId = getEffectiveCellStyleId(worksheet, rowIdx, colIdx);
+    const style = effectiveStyleId
+      ? workbook.styles[effectiveStyleId] ?? DEFAULT_CELL_STYLE
       : undefined;
     const cf = conditionalEffects.get(key);
     const auditKind = auditHighlightMap.get(key);
@@ -1384,6 +1537,60 @@ export function SheetGrid({
               ? '#F8FCFA'
               : '#FFFFFF');
 
+    let hideRightGrid = false;
+    let hideBottomGrid = false;
+    if (showGridlines && borderLayout) {
+      if (!merge) {
+        hideRightGrid = borderLayout.coveredRightEdges.has(key);
+        hideBottomGrid = borderLayout.coveredBottomEdges.has(key);
+      } else {
+        let lastVisCol = -1;
+        for (let c = merge.endCol; c >= merge.startCol; c -= 1) {
+          if (colLayout.offsets[c + 1] - colLayout.offsets[c] > 0) {
+            lastVisCol = c;
+            break;
+          }
+        }
+        if (lastVisCol >= 0) {
+          let sawRow = false;
+          let allCovered = true;
+          const rFrom = Math.max(merge.startRow, borderLayout.startRow);
+          const rTo = Math.min(merge.endRow, borderLayout.endRow);
+          for (let r = rFrom; r <= rTo; r += 1) {
+            if (rowLayout.offsets[r + 1] - rowLayout.offsets[r] <= 0) continue;
+            sawRow = true;
+            if (!borderLayout.coveredRightEdges.has(cellKey(r, lastVisCol))) {
+              allCovered = false;
+              break;
+            }
+          }
+          hideRightGrid = sawRow && allCovered;
+        }
+        let lastVisRow = -1;
+        for (let r = merge.endRow; r >= merge.startRow; r -= 1) {
+          if (rowLayout.offsets[r + 1] - rowLayout.offsets[r] > 0) {
+            lastVisRow = r;
+            break;
+          }
+        }
+        if (lastVisRow >= 0) {
+          let sawCol = false;
+          let allCovered = true;
+          const cFrom = Math.max(merge.startCol, borderLayout.startCol);
+          const cTo = Math.min(merge.endCol, borderLayout.endCol);
+          for (let c = cFrom; c <= cTo; c += 1) {
+            if (colLayout.offsets[c + 1] - colLayout.offsets[c] <= 0) continue;
+            sawCol = true;
+            if (!borderLayout.coveredBottomEdges.has(cellKey(lastVisRow, c))) {
+              allCovered = false;
+              break;
+            }
+          }
+          hideBottomGrid = sawCol && allCovered;
+        }
+      }
+    }
+
     return (
       <div
         key={key}
@@ -1398,12 +1605,23 @@ export function SheetGrid({
           e.stopPropagation();
           const origin = resolveCellToMergeOrigin(rowIdx, colIdx, mergeLookup);
           if (!isCellInRange(origin.row, origin.col, normSelection)) {
-            onSelect(origin);
+            const merge = getMergeContainingCell(origin.row, origin.col, mergeLookup);
+            onSelect(
+              origin,
+              merge
+                ? {
+                    startRow: merge.startRow,
+                    startCol: merge.startCol,
+                    endRow: merge.endRow,
+                    endCol: merge.endCol,
+                  }
+                : undefined,
+            );
           }
           onCellContextMenu(e, origin.row, origin.col);
         }}
         className={`absolute flex overflow-hidden px-1.5 text-[11px] leading-tight text-[#323130] ${
-          showGridlines ? 'border-r border-b border-[#E1DFDD]' : ''
+          showGridlines ? 'border-r border-b' : ''
         } ${cell?.hyperlink ? 'cursor-pointer' : ''}`}
         style={{
           top: topPx,
@@ -1414,6 +1632,12 @@ export function SheetGrid({
           justifyContent,
           fontSize: inlineStyle.fontSize ?? `${Math.round(11 * zoom)}px`,
           ...inlineStyle,
+          ...(showGridlines
+            ? {
+                borderRightColor: hideRightGrid ? 'transparent' : '#E1DFDD',
+                borderBottomColor: hideBottomGrid ? 'transparent' : '#E1DFDD',
+              }
+            : {}),
           backgroundColor: bgColor,
           boxShadow: auditBoxShadow,
         }}
@@ -1475,7 +1699,7 @@ export function SheetGrid({
                 values,
               });
             }}
-            className={`absolute top-1/2 right-0.5 z-[3] flex h-[15px] w-[15px] -translate-y-1/2 items-center justify-center rounded-[2px] border transition-colors ${
+            className={`absolute top-1/2 right-0.5 z-[6] flex h-[15px] w-[15px] -translate-y-1/2 items-center justify-center rounded-[2px] border transition-colors ${
               hasActiveColFilter
                 ? 'border-[#217346] bg-[#217346] text-white'
                 : 'border-[#C8C6C4] bg-[#F3F2F1] text-[#323130] hover:border-[#217346] hover:bg-[#E7F2EB]'
@@ -1489,6 +1713,49 @@ export function SheetGrid({
           </button>
         )}
       </div>
+    );
+  };
+
+  const renderBorderLayer = (
+    layout: QuadrantBorderLayout | null,
+    originTop: number,
+    originLeft: number,
+    quadrantId: string,
+  ) => {
+    if (!layout || layout.lines.length === 0 || layout.svgBox.width <= 0 || layout.svgBox.height <= 0) {
+      return null;
+    }
+    const { svgBox, lines } = layout;
+    return (
+      <svg
+        data-testid={`sheet-borders-${quadrantId}`}
+        aria-hidden="true"
+        className="pointer-events-none absolute"
+        viewBox={`${svgBox.left} ${svgBox.top} ${svgBox.width} ${svgBox.height}`}
+        style={{
+          top: originTop + svgBox.top,
+          left: originLeft + svgBox.left,
+          width: svgBox.width,
+          height: svgBox.height,
+          zIndex: 5,
+          overflow: 'visible',
+        }}
+      >
+        {lines.map((line, i) => (
+          <line
+            key={i}
+            x1={line.x1}
+            y1={line.y1}
+            x2={line.x2}
+            y2={line.y2}
+            stroke={line.stroke}
+            strokeWidth={line.strokeWidth}
+            strokeDasharray={line.strokeDasharray}
+            strokeLinecap={line.strokeLinecap}
+            strokeOpacity={line.opacity}
+          />
+        ))}
+      </svg>
     );
   };
 
@@ -1523,7 +1790,7 @@ export function SheetGrid({
       normSelection.endRow,
       normSelection.endCol,
     );
-    const activeMerge = mergeLookup.origins.get(cellKey(activeCell.row, activeCell.col));
+    const activeMerge = getMergeContainingCell(activeCell.row, activeCell.col, mergeLookup);
     const actRect = activeMerge
       ? getCellRect(activeMerge.startRow, activeMerge.startCol, activeMerge.endRow, activeMerge.endCol)
       : getCellRect(activeCell.row, activeCell.col, activeCell.row, activeCell.col);
@@ -1970,7 +2237,7 @@ export function SheetGrid({
             {visibleRowIndices.map((r) => {
               const topPx = colHeaderH + rowLayout.offsets[r];
               return visibleColIndices.map((c) =>
-                renderCell(r, c, topPx, rowHeaderW + colLayout.offsets[c]),
+                renderCell(r, c, topPx, rowHeaderW + colLayout.offsets[c], mainBorderLayout),
               );
             })}
             {extraVisibleMergeOrigins
@@ -1981,8 +2248,10 @@ export function SheetGrid({
                   m.startCol,
                   colHeaderH + rowLayout.offsets[m.startRow],
                   rowHeaderW + colLayout.offsets[m.startCol],
+                  mainBorderLayout,
                 ),
               )}
+            {renderBorderLayer(mainBorderLayout, colHeaderH, rowHeaderW, 'main')}
             {renderOverlays(colHeaderH, rowHeaderW, activeInMain || (!activeInTop && !activeInLeft && !activeInTopLeft))}
           </div>
 
@@ -2012,6 +2281,7 @@ export function SheetGrid({
                       c,
                       colHeaderH + rowLayout.offsets[r],
                       rowHeaderW + colLayout.offsets[c],
+                      topBorderLayout,
                     ),
                   ),
                 )}
@@ -2024,13 +2294,15 @@ export function SheetGrid({
                       m.startCol,
                       colHeaderH + rowLayout.offsets[m.startRow],
                       rowHeaderW + colLayout.offsets[m.startCol],
+                      topBorderLayout,
                     ),
                   )}
+              {frozenRows > 0 && renderBorderLayer(topBorderLayout, colHeaderH, rowHeaderW, 'top')}
               {frozenRows > 0 && renderOverlays(colHeaderH, rowHeaderW, activeInTop)}
               {frozenRows > 0 && (
                 <div
                   className="pointer-events-none absolute right-0 left-0 bg-[#8A8886]"
-                  style={{ bottom: 0, height: 2, zIndex: 20 }}
+                  style={{ bottom: 0, height: 1, zIndex: 4 }}
                 />
               )}
             </div>
@@ -2085,22 +2357,26 @@ export function SheetGrid({
                       c,
                       colHeaderH + rowLayout.offsets[r],
                       rowHeaderW + colLayout.offsets[c],
+                      topLeftBorderLayout,
                     ),
                   ),
                 )}
+              {frozenRows > 0 &&
+                frozenCols > 0 &&
+                renderBorderLayer(topLeftBorderLayout, colHeaderH, rowHeaderW, 'topLeft')}
               {frozenRows > 0 &&
                 frozenCols > 0 &&
                 renderOverlays(colHeaderH, rowHeaderW, activeInTopLeft)}
               {frozenRows > 0 && (
                 <div
                   className="pointer-events-none absolute right-0 left-0 bg-[#8A8886]"
-                  style={{ bottom: 0, height: 2, zIndex: 25 }}
+                  style={{ bottom: 0, height: 1, zIndex: 4 }}
                 />
               )}
               {frozenCols > 0 && (
                 <div
                   className="pointer-events-none absolute top-0 right-0 bottom-0 bg-[#8A8886]"
-                  style={{ width: 2, zIndex: 25 }}
+                  style={{ width: 1, zIndex: 4 }}
                 />
               )}
             </div>
@@ -2130,6 +2406,7 @@ export function SheetGrid({
                     c,
                     rowLayout.offsets[r] - frozenH,
                     rowHeaderW + colLayout.offsets[c],
+                    leftBorderLayout,
                   ),
                 ),
               )}
@@ -2142,13 +2419,15 @@ export function SheetGrid({
                     m.startCol,
                     rowLayout.offsets[m.startRow] - frozenH,
                     rowHeaderW + colLayout.offsets[m.startCol],
+                    leftBorderLayout,
                   ),
                 )}
+            {frozenCols > 0 && renderBorderLayer(leftBorderLayout, -frozenH, rowHeaderW, 'left')}
             {frozenCols > 0 && renderOverlays(-frozenH, rowHeaderW, activeInLeft)}
             {frozenCols > 0 && (
               <div
                 className="pointer-events-none absolute top-0 right-0 bottom-0 bg-[#8A8886]"
-                style={{ width: 2, zIndex: 25 }}
+                style={{ width: 1, zIndex: 4 }}
               />
             )}
           </div>

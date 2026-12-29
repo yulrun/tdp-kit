@@ -4,8 +4,8 @@
  * Zero React / DOM dependencies.
  */
 
-import type { SCellRef, SCellStyle, SMergedRange, SWorksheet } from '../../types/sheets';
-import { cellKey, MAX_EXCEL_COLS, MAX_EXCEL_ROWS } from './cellAddress';
+import type { SCellRef, SCellStyle, SMergedRange, SRangeRef, SWorksheet } from '../../types/sheets';
+import { cellKey, MAX_EXCEL_COLS, MAX_EXCEL_ROWS, normalizeRange } from './cellAddress';
 import { formatCellValueWithStyle } from './numberFormat';
 import { getWorksheetUsedBounds } from './workbookFactory';
 
@@ -176,7 +176,13 @@ export interface MergeLookup {
 export function buildMergeLookup(merges: readonly SMergedRange[]): MergeLookup {
   const origins = new Map<string, SMergedRange>();
   const coveredToOrigin = new Map<string, SMergedRange>();
-  for (const m of merges) {
+  for (const raw of merges) {
+    const m: SMergedRange = {
+      startRow: Math.min(raw.startRow, raw.endRow),
+      startCol: Math.min(raw.startCol, raw.endCol),
+      endRow: Math.max(raw.startRow, raw.endRow),
+      endCol: Math.max(raw.startCol, raw.endCol),
+    };
     origins.set(cellKey(m.startRow, m.startCol), m);
     for (let r = m.startRow; r <= m.endRow; r += 1) {
       for (let c = m.startCol; c <= m.endCol; c += 1) {
@@ -198,6 +204,127 @@ export function resolveCellToMergeOrigin(
     return { row: covered.startRow, col: covered.startCol };
   }
   return { row, col };
+}
+
+export function getMergeContainingCell(
+  row: number,
+  col: number,
+  lookup: MergeLookup,
+): SMergedRange | undefined {
+  const k = cellKey(row, col);
+  const direct = lookup.origins.get(k);
+  if (direct) return direct;
+  const covered = lookup.coveredToOrigin.get(k);
+  if (covered) {
+    return lookup.origins.get(cellKey(covered.startRow, covered.startCol)) ?? covered;
+  }
+  return undefined;
+}
+
+/**
+ * Iteratively expands a range until every merged range it intersects is fully enclosed.
+ */
+export function expandRangeForMerges(
+  range: SRangeRef,
+  merges: readonly SMergedRange[],
+): SRangeRef {
+  let { startRow, startCol, endRow, endCol } = normalizeRange(range);
+  if (merges.length === 0) {
+    return { startRow, startCol, endRow, endCol };
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const raw of merges) {
+      const mStartRow = Math.min(raw.startRow, raw.endRow);
+      const mEndRow = Math.max(raw.startRow, raw.endRow);
+      const mStartCol = Math.min(raw.startCol, raw.endCol);
+      const mEndCol = Math.max(raw.startCol, raw.endCol);
+      const intersects =
+        mStartRow <= endRow &&
+        mEndRow >= startRow &&
+        mStartCol <= endCol &&
+        mEndCol >= startCol;
+      if (!intersects) continue;
+
+      if (mStartRow < startRow) {
+        startRow = mStartRow;
+        changed = true;
+      }
+      if (mEndRow > endRow) {
+        endRow = mEndRow;
+        changed = true;
+      }
+      if (mStartCol < startCol) {
+        startCol = mStartCol;
+        changed = true;
+      }
+      if (mEndCol > endCol) {
+        endCol = mEndCol;
+        changed = true;
+      }
+    }
+  }
+
+  return { startRow, startCol, endRow, endCol };
+}
+
+/**
+ * Snaps `active` to its merge origin and expands `range` (defaulting to the snapped
+ * active cell) so no merged range is ever partially selected.
+ */
+export function normalizeSelectionForMerges(
+  active: SCellRef,
+  range: SRangeRef | undefined,
+  merges: readonly SMergedRange[],
+  lookup?: MergeLookup,
+): { activeCell: SCellRef; selection: SRangeRef } {
+  const resolvedLookup = lookup ?? buildMergeLookup(merges);
+  const activeCell = resolveCellToMergeOrigin(active.row, active.col, resolvedLookup);
+  const baseRange = range
+    ? normalizeRange(range)
+    : {
+        startRow: activeCell.row,
+        startCol: activeCell.col,
+        endRow: activeCell.row,
+        endCol: activeCell.col,
+      };
+  const selection = expandRangeForMerges(baseRange, merges);
+  return { activeCell, selection };
+}
+
+/**
+ * Steps from `active` by `(dRow, dCol)`, starting outside the active cell's merged
+ * bounds when moving in a non-zero direction, then snaps the landing cell to its merge origin.
+ */
+export function stepSelectionCell(
+  active: SCellRef,
+  dRow: number,
+  dCol: number,
+  maxRow: number,
+  maxCol: number,
+  lookup: MergeLookup,
+): SCellRef {
+  const origin = resolveCellToMergeOrigin(active.row, active.col, lookup);
+  const merge = lookup.origins.get(cellKey(origin.row, origin.col));
+
+  const targetRowRaw =
+    dRow > 0
+      ? (merge ? merge.endRow : origin.row) + dRow
+      : dRow < 0
+        ? (merge ? merge.startRow : origin.row) + dRow
+        : origin.row;
+  const targetColRaw =
+    dCol > 0
+      ? (merge ? merge.endCol : origin.col) + dCol
+      : dCol < 0
+        ? (merge ? merge.startCol : origin.col) + dCol
+        : origin.col;
+
+  const targetRow = Math.max(0, Math.min(Math.max(0, maxRow), targetRowRaw));
+  const targetCol = Math.max(0, Math.min(Math.max(0, maxCol), targetColRaw));
+  return resolveCellToMergeOrigin(targetRow, targetCol, lookup);
 }
 
 function estimateCharWidthFactor(ch: string): number {

@@ -46,7 +46,17 @@ export interface SRangeRef {
 
 export type SMergedRange = SRangeRef;
 
-export type SBorderStyle = 'thin' | 'medium' | 'thick' | 'dashed' | 'dotted' | 'double';
+export type SBorderStyle =
+  | 'hair'
+  | 'thin'
+  | 'medium'
+  | 'thick'
+  | 'dashed'
+  | 'dotted'
+  | 'double'
+  | 'dashDot'
+  | 'dashDotDot'
+  | 'slantDashDot';
 
 export type SBorderWeight = 'thin' | 'medium' | 'thick';
 export type SBorderLineStyle = 'solid' | 'dashed' | 'dotted' | 'double';
@@ -110,11 +120,13 @@ export interface SCell {
 export interface SRowMeta {
   height?: number; // points
   hidden?: boolean;
+  styleId?: string;
 }
 
 export interface SColMeta {
   width?: number; // Excel character width units (~7-8px per unit)
   hidden?: boolean;
+  styleId?: string;
 }
 
 export interface SNamedRange {

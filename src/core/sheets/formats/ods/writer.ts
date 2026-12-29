@@ -61,15 +61,23 @@ function buildOdsStyleElements(
     const fmtSide = (side?: SCellBorderSide): string | null => {
       if (!side) return null;
       const weight = getBorderSideWeight(side);
-      const w = weight === 'thick' ? '2pt' : weight === 'medium' ? '1.25pt' : '0.75pt';
-      const lineStyle =
-        side.style === 'dashed'
-          ? 'dashed'
-          : side.style === 'dotted'
-            ? 'dotted'
-            : side.style === 'double'
-              ? 'double'
+      let w: string;
+      let lineStyle: string;
+      if (side.style === 'hair') {
+        w = '0.35pt';
+        lineStyle = 'solid';
+      } else {
+        w = weight === 'thick' ? '2.5pt' : weight === 'medium' ? '1.5pt' : '0.75pt';
+        lineStyle =
+          side.style === 'dashed' ||
+          side.style === 'dashDot' ||
+          side.style === 'dashDotDot' ||
+          side.style === 'slantDashDot'
+            ? 'dashed'
+            : side.style === 'dotted' || side.style === 'double'
+              ? side.style
               : 'solid';
+      }
       return `${w} ${lineStyle} ${side.color ?? '#000000'}`;
     };
     const t = fmtSide(st.borders.top);

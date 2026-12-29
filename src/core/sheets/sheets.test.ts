@@ -138,7 +138,7 @@ function makeSyntheticXls(): Uint8Array {
     dv.setUint16(4, 0, true); // cell XF
     dv.setUint8(6, hAlign & 0x07);
     if (fillBgIdx > 0) {
-      dv.setUint32(10, 1 << 26, true); // solid pattern
+      dv.setUint32(14, 1 << 26, true); // solid pattern in dw14 (BIFF8 XF offset 14)
       dv.setUint16(18, fillBgIdx & 0x7f, true); // icvFore
     }
     return makeRec(0x00e0, p);
@@ -765,6 +765,345 @@ describe('MT2: Core Spreadsheet Model & Native File I/O', () => {
       const xlsSession = useSheetStore.getState().openWorkbooks.find((s) => s.id === xlsId)!;
       expect(xlsSession.workbook.metadata.legacyUpgradeRequired).toBe(true);
       expect(xlsSession.workbook.sheets[0].cells['0:0']?.value).toBe('HelloWorld');
+    });
+  });
+
+  describe('Border format fidelity across XLSX, XLS, and ODS', () => {
+    it('round-trips all 13 OOXML border styles plus row/col default styleIds in .xlsx', async () => {
+      const wb = createEmptyWorkbook('AllBorders.xlsx', 'xlsx');
+      const ws = wb.sheets[0];
+      const allSides = [
+        { style: 'hair' as const, weight: 'thin' as const, color: '#111111' },
+        { style: 'thin' as const, weight: 'thin' as const, color: '#222222' },
+        { style: 'medium' as const, weight: 'medium' as const, color: '#333333' },
+        { style: 'thick' as const, weight: 'thick' as const, color: '#444444' },
+        { style: 'dashed' as const, weight: 'thin' as const, color: '#555555' },
+        { style: 'dashed' as const, weight: 'medium' as const, color: '#666666' },
+        { style: 'dotted' as const, weight: 'thin' as const, color: '#777777' },
+        { style: 'double' as const, weight: 'thin' as const, color: '#888888' },
+        { style: 'dashDot' as const, weight: 'thin' as const, color: '#999999' },
+        { style: 'dashDot' as const, weight: 'medium' as const, color: '#AAAAAA' },
+        { style: 'dashDotDot' as const, weight: 'thin' as const, color: '#BBBBBB' },
+        { style: 'dashDotDot' as const, weight: 'medium' as const, color: '#CCCCCC' },
+        { style: 'slantDashDot' as const, weight: 'medium' as const, color: '#DDDDDD' },
+      ];
+
+      allSides.forEach((side, i) => {
+        const sid = getOrCreateStyleId(wb, { borders: { top: side, bottom: side } });
+        ws.cells[`${i}:0`] = { value: side.style, type: 'string', styleId: sid };
+      });
+
+      const colSid = getOrCreateStyleId(wb, {
+        borders: { right: { style: 'medium', weight: 'medium', color: '#00AA00' } },
+      });
+      const rowSid = getOrCreateStyleId(wb, {
+        borders: { left: { style: 'hair', weight: 'thin', color: '#AA0000' } },
+      });
+      ws.colMeta[2] = { width: 14, styleId: colSid };
+      ws.rowMeta[5] = { height: 22, styleId: rowSid };
+
+      const bytes = await writeXlsxBytes(wb, 'xlsx');
+      const parsed = await readWorkbookBytes(bytes, 'AllBorders.xlsx');
+      const pws = parsed.sheets[0];
+
+      allSides.forEach((side, i) => {
+        const st = parsed.styles[pws.cells[`${i}:0`].styleId!];
+        expect(st.borders?.top).toEqual(side);
+        expect(st.borders?.bottom).toEqual(side);
+      });
+
+      const parsedColStyle = parsed.styles[pws.colMeta[2].styleId!];
+      expect(parsedColStyle.borders?.right).toEqual({
+        style: 'medium',
+        weight: 'medium',
+        color: '#00AA00',
+      });
+      const parsedRowStyle = parsed.styles[pws.rowMeta[5].styleId!];
+      expect(parsedRowStyle.borders?.left).toEqual({
+        style: 'hair',
+        weight: 'thin',
+        color: '#AA0000',
+      });
+    });
+
+    it('honors real OOXML applyBorder, cellStyleXfs inheritance, row styles without customFormat, and indexed="65" white borders in .xlsx', async () => {
+      const base = createEmptyWorkbook('Inherit.xlsx', 'xlsx');
+      base.sheets[0].cells['0:0'] = { value: 'A', type: 'string' };
+      base.sheets[0].cells['0:1'] = { value: 'B', type: 'string' };
+      base.sheets[0].cells['0:2'] = { value: 'C', type: 'string' };
+      base.sheets[0].cells['0:3'] = { value: 'D', type: 'string' };
+      base.sheets[0].cells['0:4'] = { value: 'E', type: 'string' };
+      base.sheets[0].cells['1:0'] = { value: 'RowStyled', type: 'string' };
+      const rawBytes = await writeXlsxBytes(base, 'xlsx');
+
+      const zip = await JSZip.loadAsync(rawBytes);
+      const customStyles =
+        `<?xml version="1.0" encoding="utf-8" standalone="yes"?>` +
+        `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+        `<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>` +
+        `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
+        `<borders count="4">` +
+        `<border><left/><right/><top/><bottom/><diagonal/></border>` +
+        `<border><left/><right/><top style="medium"><color rgb="FF123456"/></top><bottom/><diagonal/></border>` +
+        `<border><left style="thin"><color indexed="65"/></left><right/><top/><bottom/><diagonal/></border>` +
+        `<border><left/><right/><top/><bottom style="thick"><color rgb="FF000000"/></bottom><diagonal/></border>` +
+        `</borders>` +
+        `<cellStyleXfs count="3">` +
+        `<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>` +
+        `<xf numFmtId="0" fontId="0" fillId="0" borderId="1"/>` +
+        `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="0"/>` +
+        `</cellStyleXfs>` +
+        `<cellXfs count="6">` +
+        `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
+        `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="1"/>` +
+        `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="0"/>` +
+        `<xf numFmtId="0" fontId="0" fillId="0" borderId="2" xfId="0" applyBorder="1"/>` +
+        `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="1" applyBorder="1"/>` +
+        `<xf numFmtId="0" fontId="0" fillId="0" borderId="3" xfId="0"/>` +
+        `</cellXfs>` +
+        `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
+        `</styleSheet>`;
+      zip.file('xl/styles.xml', customStyles);
+      const sheetXml = (await zip.file('xl/worksheets/sheet1.xml')!.async('string'))
+        .replace('r="A1"', 'r="A1" s="1"')
+        .replace('r="B1"', 'r="B1" s="2"')
+        .replace('r="C1"', 'r="C1" s="3"')
+        .replace('r="D1"', 'r="D1" s="4"')
+        .replace('r="E1"', 'r="E1" s="0"')
+        .replace('<row r="2">', '<row r="2" s="5">');
+      // Patch E1 to reference a cellXfs entry inheriting from cellStyleXfs[2]
+      const stylesWithE1 = customStyles
+        .replace('<cellXfs count="6">', '<cellXfs count="7">')
+        .replace(
+          '</cellXfs>',
+          '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="2"/></cellXfs>',
+        );
+      zip.file('xl/styles.xml', stylesWithE1);
+      zip.file('xl/worksheets/sheet1.xml', sheetXml.replace('r="E1" s="0"', 'r="E1" s="6"'));
+
+      const patchedBytes = await zip.generateAsync({ type: 'uint8array' });
+      const parsed = await readWorkbookBytes(patchedBytes, 'Inherit.xlsx');
+      const ws = parsed.sheets[0];
+
+      // A1 inherits borderId=1 from cellStyleXfs[1]
+      expect(parsed.styles[ws.cells['0:0'].styleId!].borders?.top).toEqual({
+        style: 'medium',
+        weight: 'medium',
+        color: '#123456',
+      });
+      // B1 has borderId=1 with applyBorder="0" -> Excel still renders non-zero borderId
+      expect(parsed.styles[ws.cells['0:1'].styleId!].borders?.top).toEqual({
+        style: 'medium',
+        weight: 'medium',
+        color: '#123456',
+      });
+      // C1 uses indexed="65" -> #FFFFFF
+      expect(parsed.styles[ws.cells['0:2'].styleId!].borders?.left).toEqual({
+        style: 'thin',
+        weight: 'thin',
+        color: '#FFFFFF',
+      });
+      // D1 explicitly overrides inherited border to none via borderId="0" applyBorder="1"
+      expect(parsed.styles[ws.cells['0:3'].styleId!]?.borders).toBeUndefined();
+      // E1 inherits from cellStyleXfs[2] which has applyBorder="0" -> no border propagated
+      expect(parsed.styles[ws.cells['0:4'].styleId!]?.borders).toBeUndefined();
+      // Row 2 has s="5" without customFormat="1" -> rowMeta[1].styleId preserves thick bottom border
+      expect(ws.rowMeta[1]?.styleId).toBeDefined();
+      expect(parsed.styles[ws.rowMeta[1].styleId!].borders?.bottom).toEqual({
+        style: 'thick',
+        weight: 'thick',
+        color: '#000000',
+      });
+    });
+
+    it('decodes BIFF8 XF border styles, weights, and colors in .xls', () => {
+      const wsBof = makeBofRec(0x0010);
+      const xf0 = new Uint8Array(20);
+      const xf1 = new Uint8Array(20);
+      const dv = new DataView(xf1.buffer);
+      // dgLeft=0x5 (thick), dgRight=0x8 (mediumDashed), dgTop=0x6 (double), dgBottom=0xD (slantDashDot)
+      dv.setUint16(10, 0x5 | (0x8 << 4) | (0x6 << 8) | (0xd << 12), true);
+      // icvLeft=10 (#FF0000), icvRight=65 (#FFFFFF)
+      dv.setUint16(12, 10 | (65 << 7), true);
+      // icvTop=12 (#0000FF), icvBottom=64 (auto/undefined), fls=0
+      dv.setUint32(14, 12 | (64 << 7), true);
+
+      const wbBof = makeBofRec(0x0005);
+      const wbEof = makeRec(0x000a, new Uint8Array(0));
+      const labelRec = (() => {
+        const enc = encodeBiff8AsciiString('Bordered', 2);
+        const p = new Uint8Array(6 + enc.length);
+        const ldv = new DataView(p.buffer);
+        ldv.setUint16(0, 0, true);
+        ldv.setUint16(2, 0, true);
+        ldv.setUint16(4, 1, true); // XF #1
+        p.set(enc, 6);
+        return makeRec(0x0204, p);
+      })();
+      const wsBytes = concatBytes([wsBof, labelRec, wbEof]);
+      const bsName = encodeBiff8AsciiString('Sheet1', 1);
+      const makeBs = (pos: number) => {
+        const p = new Uint8Array(6 + bsName.length);
+        const bdv = new DataView(p.buffer);
+        bdv.setUint32(0, pos, true);
+        p.set(bsName, 6);
+        return makeRec(0x0085, p);
+      };
+      const preLen =
+        wbBof.length +
+        makeRec(0x00e0, xf0).length +
+        makeRec(0x00e0, xf1).length +
+        makeBs(0).length +
+        wbEof.length;
+      const stream = concatBytes([
+        wbBof,
+        makeRec(0x00e0, xf0),
+        makeRec(0x00e0, xf1),
+        makeBs(preLen),
+        wbEof,
+        wsBytes,
+      ]);
+      const cfb = CFB.utils.cfb_new();
+      CFB.utils.cfb_add(cfb, 'Workbook', stream);
+      const xlsBytes = CFB.write(cfb, { type: 'array' }) as Uint8Array;
+
+      const parsed = readXlsBytes(xlsBytes, 'Borders.xls');
+      const st = parsed.styles[parsed.sheets[0].cells['0:0'].styleId!];
+      expect(st.borders?.left).toEqual({ style: 'thick', weight: 'thick', color: '#FF0000' });
+      expect(st.borders?.right).toEqual({ style: 'dashed', weight: 'medium', color: '#FFFFFF' });
+      expect(st.borders?.top).toEqual({ style: 'double', weight: 'thin', color: '#0000FF' });
+      expect(st.borders?.bottom).toEqual({ style: 'slantDashDot', weight: 'medium' });
+    });
+
+    it('decodes REC_ROW and REC_COLINFO ixfe default styles in .xls', () => {
+      const wsBof = makeBofRec(0x0010);
+      const xf0 = new Uint8Array(20);
+      const xf1 = new Uint8Array(20);
+      const dv = new DataView(xf1.buffer);
+      // dgBottom=0x5 (thick), icvBottom=10 (#FF0000)
+      dv.setUint16(10, 0x5 << 12, true);
+      dv.setUint32(14, 10 << 7, true);
+
+      // REC_COLINFO (0x007D): col 2..3, width 2560 (10 chars), ixfe=1, grbit=0
+      const colInfoData = new Uint8Array(12);
+      const cdv = new DataView(colInfoData.buffer);
+      cdv.setUint16(0, 2, true);
+      cdv.setUint16(2, 3, true);
+      cdv.setUint16(4, 2560, true);
+      cdv.setUint16(6, 1, true);
+      const colInfoRec = makeRec(0x007d, colInfoData);
+
+      // REC_ROW (0x0208): row 4, miyRw=360 (18pt), grbit=0x0080 (fGhostDirty), ixfe=1
+      const rowData = new Uint8Array(16);
+      const rdv = new DataView(rowData.buffer);
+      rdv.setUint16(0, 4, true);
+      rdv.setUint16(6, 360, true);
+      rdv.setUint16(12, 0x0080, true);
+      rdv.setUint16(14, 1, true);
+      const rowRec = makeRec(0x0208, rowData);
+
+      const wbBof = makeBofRec(0x0005);
+      const wbEof = makeRec(0x000a, new Uint8Array(0));
+      const wsBytes = concatBytes([wsBof, colInfoRec, rowRec, wbEof]);
+      const bsName = encodeBiff8AsciiString('Sheet1', 1);
+      const makeBs = (pos: number) => {
+        const p = new Uint8Array(6 + bsName.length);
+        new DataView(p.buffer).setUint32(0, pos, true);
+        p.set(bsName, 6);
+        return makeRec(0x0085, p);
+      };
+      const preLen =
+        wbBof.length +
+        makeRec(0x00e0, xf0).length +
+        makeRec(0x00e0, xf1).length +
+        makeBs(0).length +
+        wbEof.length;
+      const stream = concatBytes([
+        wbBof,
+        makeRec(0x00e0, xf0),
+        makeRec(0x00e0, xf1),
+        makeBs(preLen),
+        wbEof,
+        wsBytes,
+      ]);
+      const cfb = CFB.utils.cfb_new();
+      CFB.utils.cfb_add(cfb, 'Workbook', stream);
+      const xlsBytes = CFB.write(cfb, { type: 'array' }) as Uint8Array;
+
+      const parsed = readXlsBytes(xlsBytes, 'RowColBorders.xls');
+      const ws = parsed.sheets[0];
+      expect(ws.colMeta[2]?.styleId).toBeDefined();
+      expect(ws.colMeta[3]?.styleId).toBeDefined();
+      expect(parsed.styles[ws.colMeta[2].styleId!].borders?.bottom).toEqual({
+        style: 'thick',
+        weight: 'thick',
+        color: '#FF0000',
+      });
+      expect(ws.rowMeta[4]?.styleId).toBeDefined();
+      expect(parsed.styles[ws.rowMeta[4].styleId!].borders?.bottom).toEqual({
+        style: 'thick',
+        weight: 'thick',
+        color: '#FF0000',
+      });
+    });
+
+    it('preserves full-row repeated styled-blank borders in .ods via rowMeta', async () => {
+      const zip = new JSZip();
+      zip.file('mimetype', 'application/vnd.oasis.opendocument.spreadsheet');
+      const contentXml =
+        `<?xml version="1.0" encoding="UTF-8"?>` +
+        `<office:document-content ` +
+        `xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ` +
+        `xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ` +
+        `xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" ` +
+        `xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ` +
+        `office:version="1.2">` +
+        `<office:automatic-styles>` +
+        `<style:style style:name="ceRowBorder" style:family="table-cell">` +
+        `<style:table-cell-properties fo:border-bottom="2.25pt solid #000000"/>` +
+        `</style:style>` +
+        `</office:automatic-styles>` +
+        `<office:body><office:spreadsheet>` +
+        `<table:table table:name="Sheet1">` +
+        `<table:table-row>` +
+        `<table:table-cell table:style-name="ceRowBorder" table:number-columns-repeated="1024"/>` +
+        `</table:table-row>` +
+        `</table:table>` +
+        `</office:spreadsheet></office:body>` +
+        `</office:document-content>`;
+      zip.file('content.xml', contentXml);
+      const odsBytes = await zip.generateAsync({ type: 'uint8array' });
+
+      const parsed = await readWorkbookBytes(odsBytes, 'RowRepeat.ods');
+      const ws = parsed.sheets[0];
+      expect(ws.rowMeta[0]?.styleId).toBeDefined();
+      expect(parsed.styles[ws.rowMeta[0].styleId!].borders?.bottom).toEqual({
+        style: 'thick',
+        weight: 'thick',
+        color: '#000000',
+      });
+    });
+
+    it('round-trips weighted dashed, dotted, double, and hair borders in .ods', async () => {
+      const wb = createEmptyWorkbook('OdsBorders.ods', 'ods');
+      const ws = wb.sheets[0];
+      const sid = getOrCreateStyleId(wb, {
+        borders: {
+          top: { style: 'dashed', weight: 'medium', color: '#112233' },
+          right: { style: 'dotted', weight: 'thick', color: '#445566' },
+          bottom: { style: 'double', weight: 'medium', color: '#778899' },
+          left: { style: 'hair', weight: 'thin', color: '#222222' },
+        },
+      });
+      ws.cells['0:0'] = { value: 'Styled', type: 'string', styleId: sid };
+
+      const odsBytes = await writeOdsBytes(wb);
+      const parsed = await readWorkbookBytes(odsBytes, 'OdsBorders.ods');
+      const st = parsed.styles[parsed.sheets[0].cells['0:0'].styleId!];
+      expect(st.borders?.top).toEqual({ style: 'dashed', weight: 'medium', color: '#112233' });
+      expect(st.borders?.right).toEqual({ style: 'dotted', weight: 'thick', color: '#445566' });
+      expect(st.borders?.bottom).toEqual({ style: 'double', weight: 'medium', color: '#778899' });
+      expect(st.borders?.left).toEqual({ style: 'hair', weight: 'thin', color: '#222222' });
     });
   });
 });

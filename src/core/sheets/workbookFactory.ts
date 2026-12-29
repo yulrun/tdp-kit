@@ -238,16 +238,16 @@ export function serializeStyleKey(style: Omit<SCellStyle, 'id'>): string {
     borders: style.borders
       ? {
           top: style.borders.top
-            ? `${style.borders.top.style}:${style.borders.top.color?.toUpperCase() ?? ''}`
+            ? `${style.borders.top.style}:${style.borders.top.weight ?? ''}:${style.borders.top.color?.toUpperCase() ?? ''}`
             : null,
           right: style.borders.right
-            ? `${style.borders.right.style}:${style.borders.right.color?.toUpperCase() ?? ''}`
+            ? `${style.borders.right.style}:${style.borders.right.weight ?? ''}:${style.borders.right.color?.toUpperCase() ?? ''}`
             : null,
           bottom: style.borders.bottom
-            ? `${style.borders.bottom.style}:${style.borders.bottom.color?.toUpperCase() ?? ''}`
+            ? `${style.borders.bottom.style}:${style.borders.bottom.weight ?? ''}:${style.borders.bottom.color?.toUpperCase() ?? ''}`
             : null,
           left: style.borders.left
-            ? `${style.borders.left.style}:${style.borders.left.color?.toUpperCase() ?? ''}`
+            ? `${style.borders.left.style}:${style.borders.left.weight ?? ''}:${style.borders.left.color?.toUpperCase() ?? ''}`
             : null,
         }
       : null,

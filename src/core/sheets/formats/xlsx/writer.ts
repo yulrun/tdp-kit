@@ -21,6 +21,7 @@ import {
   formatRangeA1,
   parseCellKey,
 } from '../../cellAddress';
+import { getBorderSideWeight } from '../../styleUtils';
 import {
   BUILTIN_NUM_FMTS,
   hexToArgb,
@@ -69,14 +70,21 @@ function findBuiltinNumFmtId(code: string): number | undefined {
 }
 
 function mapBorderToOoxml(side: SCellBorderSide): string {
-  if (side.style === 'dashed' && (side.weight === 'medium' || side.weight === 'thick')) {
-    return 'mediumDashed';
-  }
+  const weight = getBorderSideWeight(side);
   switch (side.style) {
+    case 'hair':
+      return 'hair';
+    case 'dashed':
+      return weight === 'medium' || weight === 'thick' ? 'mediumDashed' : 'dashed';
+    case 'dashDot':
+      return weight === 'medium' || weight === 'thick' ? 'mediumDashDot' : 'dashDot';
+    case 'dashDotDot':
+      return weight === 'medium' || weight === 'thick' ? 'mediumDashDotDot' : 'dashDotDot';
+    case 'slantDashDot':
+      return 'slantDashDot';
     case 'thin':
     case 'medium':
     case 'thick':
-    case 'dashed':
     case 'dotted':
     case 'double':
       return side.style;
@@ -356,6 +364,8 @@ function buildWorksheetXml(
         attrs.push(`width="${m.width}"`, 'customWidth="1"');
       }
       if (m.hidden) attrs.push('hidden="1"');
+      const colXfIdx = m.styleId ? styleIdToXfIndex.get(m.styleId) ?? 0 : 0;
+      if (colXfIdx > 0) attrs.push(`style="${colXfIdx}"`);
       parts.push(`<col ${attrs.join(' ')}/>`);
     }
     parts.push('</cols>');
@@ -390,6 +400,10 @@ function buildWorksheetXml(
     }
     if (rMeta?.hidden) {
       rowAttrs.push('hidden="1"');
+    }
+    const rowXfIdx = rMeta?.styleId ? styleIdToXfIndex.get(rMeta.styleId) ?? 0 : 0;
+    if (rowXfIdx > 0) {
+      rowAttrs.push(`s="${rowXfIdx}"`, 'customFormat="1"');
     }
     const entries = rowsMap.get(rIdx) ?? [];
     entries.sort((a, b) => a.col - b.col);

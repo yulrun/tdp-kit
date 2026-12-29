@@ -22,9 +22,11 @@ import {
 import { cellKey, formatRangeA1, normalizeRange } from '@/core/sheets/cellAddress';
 import { insertOrReplaceRefInFormula } from '@/core/sheets/formula/formulaEditing';
 import {
+  buildMergeLookup,
   computeVirtualDimensions,
   DEFAULT_COL_WIDTH_CHARS,
   DEFAULT_ROW_HEIGHT_PT,
+  stepSelectionCell,
 } from '@/core/sheets/gridGeometry';
 import { resolveFreezePanesTarget } from '@/core/sheets/styleUtils';
 import { formatCellInput } from '@/core/sheets/workbookFactory';
@@ -198,10 +200,17 @@ export function SheetWorkspace() {
       if (moveDir !== 'none') {
         const dR = moveDir === 'down' ? 1 : moveDir === 'up' ? -1 : 0;
         const dC = moveDir === 'right' ? 1 : moveDir === 'left' ? -1 : 0;
-        const nextRow = Math.max(0, activeCell.row + dR);
-        const nextCol = Math.max(0, activeCell.col + dC);
-        setSelection({ row: nextRow, col: nextCol });
-        gridHandleRef.current?.scrollToCell(nextRow, nextCol);
+        const dims = computeVirtualDimensions(activeSheet);
+        const next = stepSelectionCell(
+          activeCell,
+          dR,
+          dC,
+          Math.max(0, dims.rowCount - 1),
+          Math.max(0, dims.colCount - 1),
+          buildMergeLookup(activeSheet.merges),
+        );
+        setSelection(next);
+        gridHandleRef.current?.scrollToCell(next.row, next.col);
       }
       gridHandleRef.current?.focusGrid();
     },

@@ -7,9 +7,12 @@ import type { Element, Node } from '@xmldom/xmldom';
 import JSZip from 'jszip';
 import { parseXml } from '../../../formats/vsdx/opcPackage';
 import type {
+  SBorderStyle,
+  SBorderWeight,
   SCell,
   SCellAlignment,
   SCellBorders,
+  SCellBorderSide,
   SCellFont,
   SCellStyle,
   SParseWarning,
@@ -121,21 +124,25 @@ function convertOdsFormulaToExcel(rawFormula: string): string {
   return body;
 }
 
-function parseBorderSpec(spec: string | null): { style: 'thin' | 'medium' | 'thick' | 'dashed' | 'dotted' | 'double'; color?: string } | undefined {
+function parseBorderSpec(spec: string | null): SCellBorderSide | undefined {
   if (!spec || spec === 'none') return undefined;
   const parts = spec.trim().split(/\s+/);
   const widthPt = parseLengthToPoints(parts[0] ?? '0.75pt') ?? 0.75;
   const styleToken = (parts[1] ?? 'solid').toLowerCase();
   const color = normalizeArgbToHex(parts[2]);
+  const weight: SBorderWeight = widthPt >= 2.2 ? 'thick' : widthPt >= 1.25 ? 'medium' : 'thin';
 
-  let style: 'thin' | 'medium' | 'thick' | 'dashed' | 'dotted' | 'double' = 'thin';
+  let style: SBorderStyle = 'thin';
   if (styleToken === 'double') style = 'double';
   else if (styleToken === 'dashed') style = 'dashed';
   else if (styleToken === 'dotted') style = 'dotted';
+  else if (widthPt <= 0.4) style = 'hair';
   else if (widthPt >= 2.2) style = 'thick';
-  else if (widthPt >= 1.2) style = 'medium';
+  else if (widthPt >= 1.25) style = 'medium';
 
-  return color ? { style, color } : { style };
+  const out: SCellBorderSide = { style, weight };
+  if (color) out.color = color;
+  return out;
 }
 
 /**
@@ -334,15 +341,29 @@ export async function readOdsBytes(bytes: Uint8Array, fileName: string): Promise
       const repeatRaw = Number(getAttr(colEl, 'number-columns-repeated') ?? '1');
       const repeat = Number.isInteger(repeatRaw) && repeatRaw > 0 ? repeatRaw : 1;
       const styleName = getAttr(colEl, 'style-name');
+      const defaultCellStyleName = getAttr(colEl, 'default-cell-style-name');
+      const defaultCellStyleId = defaultCellStyleName
+        ? cellStyleMap.get(defaultCellStyleName)
+        : undefined;
       const width = styleName ? colWidthMap.get(styleName) : undefined;
       const hidden = getAttr(colEl, 'visibility') === 'collapse';
 
-      if (width !== undefined || hidden) {
-        const clamped = Math.min(repeat, MAX_REPEAT_EXPAND);
+      if (width !== undefined || hidden || defaultCellStyleId) {
+        const defaultStyleObj = defaultCellStyleId
+          ? workbook.styles[defaultCellStyleId]
+          : undefined;
+        const hasVisibleDecor = Boolean(defaultStyleObj?.borders || defaultStyleObj?.fill);
+        const clamped = Math.min(
+          repeat,
+          defaultCellStyleId && !hasVisibleDecor && width === undefined && !hidden
+            ? Math.min(MAX_REPEAT_EXPAND, 256)
+            : MAX_REPEAT_EXPAND,
+        );
         for (let r = 0; r < clamped; r += 1) {
           ws.colMeta[colCursor + r] = {
             ...(width !== undefined ? { width } : {}),
             ...(hidden ? { hidden: true } : {}),
+            ...(defaultCellStyleId ? { styleId: defaultCellStyleId } : {}),
           };
         }
       }
@@ -437,11 +458,22 @@ export async function readOdsBytes(bytes: Uint8Array, fileName: string): Promise
             continue;
           }
 
-          // Don't explode huge trailing styled-blank repeats
-          const expandCols =
-            type === 'empty' && formula === undefined && colRepeat > 32
-              ? 0
-              : Math.min(colRepeat, MAX_REPEAT_EXPAND);
+          // Preserve full-row styled blank repeats (e.g. LibreOffice Calc row borders)
+          // without materializing thousands of blank cell objects.
+          let expandCols = Math.min(colRepeat, MAX_REPEAT_EXPAND);
+          if (type === 'empty' && formula === undefined && colRepeat > 32) {
+            if (colIdx === 0 && colRepeat >= 256 && styleId) {
+              ws.rowMeta[currRow] = {
+                ...(ws.rowMeta[currRow] ?? {}),
+                styleId,
+              };
+              expandCols = 0;
+            } else if (styleId) {
+              expandCols = Math.min(colRepeat, 128);
+            } else {
+              expandCols = 0;
+            }
+          }
 
           for (let cr = 0; cr < expandCols; cr += 1) {
             const currCol = colIdx + cr;

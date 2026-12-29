@@ -42,14 +42,18 @@ import {
   computeAutoFitColWidthUnits,
   computeAutoFitRowHeightPt,
   computeVirtualDimensions,
+  expandRangeForMerges,
   findIndexAtOffset,
   findVisibleRange,
   getColWidthPx,
+  getMergeContainingCell,
   getRowHeightPx,
+  normalizeSelectionForMerges,
   pxToColWidthUnits,
   pxToRowHeightPt,
   resolveCellToMergeOrigin,
   rowHeightPtToPx,
+  stepSelectionCell,
 } from './gridGeometry';
 import {
   cloneWorksheet,
@@ -583,5 +587,95 @@ describe('MT4 useSheetStore integration', () => {
     expect(dupId).not.toBe(origSheetId);
     expect(useSheetStore.getState().activeCell).toEqual({ row: 0, col: 0 });
     expect(getActiveWs().name).toContain('(2)');
+  });
+});
+
+describe('merge-aware selection and navigation', () => {
+  beforeEach(() => {
+    useSheetStore.getState().resetStore();
+  });
+
+  it('expands ranges transitively across intersecting merges and resolves containing merges', () => {
+    const merges = [
+      { startRow: 1, startCol: 1, endRow: 1, endCol: 3 },
+      { startRow: 1, startCol: 3, endRow: 3, endCol: 4 },
+      { startRow: 5, startCol: 0, endRow: 6, endCol: 1 },
+    ];
+    const lookup = buildMergeLookup(merges);
+    expect(getMergeContainingCell(1, 2, lookup)).toEqual(merges[0]);
+    expect(getMergeContainingCell(0, 0, lookup)).toBeUndefined();
+
+    // Partial overlap with first merge expands transitively into second merge
+    expect(expandRangeForMerges({ startRow: 0, startCol: 2, endRow: 1, endCol: 2 }, merges)).toEqual({
+      startRow: 0,
+      startCol: 1,
+      endRow: 3,
+      endCol: 4,
+    });
+
+    // Normalizing a covered cell snaps activeCell to origin and expands selection
+    expect(normalizeSelectionForMerges({ row: 1, col: 2 }, undefined, merges, lookup)).toEqual({
+      activeCell: { row: 1, col: 1 },
+      selection: { startRow: 1, startCol: 1, endRow: 3, endCol: 4 },
+    });
+  });
+
+  it('steps cleanly past merged cell bounds in all directions', () => {
+    const merges = [
+      { startRow: 1, startCol: 1, endRow: 2, endCol: 3 },
+      { startRow: 1, startCol: 4, endRow: 1, endCol: 5 },
+    ];
+    const lookup = buildMergeLookup(merges);
+
+    expect(stepSelectionCell({ row: 1, col: 1 }, 0, 1, 20, 20, lookup)).toEqual({ row: 1, col: 4 });
+    expect(stepSelectionCell({ row: 1, col: 1 }, 1, 0, 20, 20, lookup)).toEqual({ row: 3, col: 1 });
+    expect(stepSelectionCell({ row: 1, col: 1 }, 0, -1, 20, 20, lookup)).toEqual({ row: 1, col: 0 });
+    expect(stepSelectionCell({ row: 1, col: 1 }, -1, 0, 20, 20, lookup)).toEqual({ row: 0, col: 1 });
+    // Stepping left from adjacent merge lands on the first merge's origin
+    expect(stepSelectionCell({ row: 1, col: 5 }, 0, -1, 20, 20, lookup)).toEqual({ row: 1, col: 1 });
+  });
+
+  it('prevents useSheetStore.setSelection from ever selecting a single sub-cell inside a merge', () => {
+    const store = useSheetStore.getState();
+    store.newWorkbook('MergeSelTest');
+    store.setSelection({ row: 0, col: 0 }, { startRow: 0, startCol: 0, endRow: 0, endCol: 3 });
+    store.mergeSelection(false);
+
+    // Passing a 1x1 sub-cell expands to the entire merge
+    store.setSelection({ row: 0, col: 2 });
+    expect(useSheetStore.getState().activeCell).toEqual({ row: 0, col: 0 });
+    expect(useSheetStore.getState().selection).toEqual({
+      startRow: 0,
+      startCol: 0,
+      endRow: 0,
+      endCol: 3,
+    });
+
+    // Passing a partial range overlapping the merge expands to enclose the entire merge
+    store.setSelection({ row: 2, col: 1 }, { startRow: 2, startCol: 1, endRow: 0, endCol: 1 });
+    expect(useSheetStore.getState().selection).toEqual({
+      startRow: 0,
+      startCol: 0,
+      endRow: 2,
+      endCol: 3,
+    });
+
+    // Switching back to a sheet whose A1 is merged automatically selects the whole merge
+    const origId = useSheetStore.getState().openWorkbooks[0].activeSheetId;
+    const secondId = store.addWorksheet('Sheet2');
+    store.setActiveSheet(secondId);
+    expect(useSheetStore.getState().selection).toEqual({
+      startRow: 0,
+      startCol: 0,
+      endRow: 0,
+      endCol: 0,
+    });
+    store.setActiveSheet(origId);
+    expect(useSheetStore.getState().selection).toEqual({
+      startRow: 0,
+      startCol: 0,
+      endRow: 0,
+      endCol: 3,
+    });
   });
 });

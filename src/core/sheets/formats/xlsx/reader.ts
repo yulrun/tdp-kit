@@ -183,7 +183,9 @@ function resolveColorElement(el: Element | undefined, themeColors: readonly stri
     }
   } else if (indexed !== null && indexed !== '') {
     const idx = Number(indexed);
-    if (Number.isInteger(idx) && idx >= 0 && idx < INDEXED_COLORS.length) {
+    if (idx === 65) {
+      base = '#FFFFFF';
+    } else if (Number.isInteger(idx) && idx >= 0 && idx < INDEXED_COLORS.length) {
       base = INDEXED_COLORS[idx];
     }
   }
@@ -199,28 +201,34 @@ function mapBorderStyle(
 ): { style: SBorderStyle; weight?: 'thin' | 'medium' | 'thick' } | undefined {
   if (!raw || raw === 'none') return undefined;
   switch (raw) {
-    case 'thin':
     case 'hair':
-      return { style: 'thin' };
+      return { style: 'hair', weight: 'thin' };
+    case 'thin':
+      return { style: 'thin', weight: 'thin' };
     case 'medium':
-    case 'mediumDashDot':
-    case 'mediumDashDotDot':
-    case 'slantDashDot':
-      return { style: 'medium' };
+      return { style: 'medium', weight: 'medium' };
+    case 'thick':
+      return { style: 'thick', weight: 'thick' };
+    case 'dashed':
+      return { style: 'dashed', weight: 'thin' };
     case 'mediumDashed':
       return { style: 'dashed', weight: 'medium' };
-    case 'thick':
-      return { style: 'thick' };
-    case 'dashed':
-    case 'dashDot':
-    case 'dashDotDot':
-      return { style: 'dashed' };
     case 'dotted':
-      return { style: 'dotted' };
+      return { style: 'dotted', weight: 'thin' };
     case 'double':
-      return { style: 'double' };
+      return { style: 'double', weight: 'thin' };
+    case 'dashDot':
+      return { style: 'dashDot', weight: 'thin' };
+    case 'mediumDashDot':
+      return { style: 'dashDot', weight: 'medium' };
+    case 'dashDotDot':
+      return { style: 'dashDotDot', weight: 'thin' };
+    case 'mediumDashDotDot':
+      return { style: 'dashDotDot', weight: 'medium' };
+    case 'slantDashDot':
+      return { style: 'slantDashDot', weight: 'medium' };
     default:
-      return { style: 'thin' };
+      return { style: 'thin', weight: 'thin' };
   }
 }
 
@@ -333,7 +341,13 @@ function parseStyles(
       const b: SCellBorders = {};
       let hasAny = false;
       for (const side of ['top', 'right', 'bottom', 'left'] as const) {
-        const sideEl = firstChildElement(borderEl, side);
+        const sideEl =
+          firstChildElement(borderEl, side) ??
+          (side === 'left'
+            ? firstChildElement(borderEl, 'start')
+            : side === 'right'
+              ? firstChildElement(borderEl, 'end')
+              : undefined);
         if (!sideEl) continue;
         const parsed = mapBorderStyle(sideEl.getAttribute('style'));
         if (!parsed) continue;
@@ -350,6 +364,20 @@ function parseStyles(
     }
   }
 
+  // 4b. CellStyleXfs (parent style definitions for border inheritance)
+  const styleXfBorderIds: number[] = [];
+  const styleXfsEl = firstChildElement(root, 'cellStyleXfs');
+  if (styleXfsEl) {
+    for (const sxf of childElements(styleXfsEl, 'xf')) {
+      const applyBorderRaw = sxf.getAttribute('applyBorder');
+      if (applyBorderRaw !== null && !parseBoolAttr(applyBorderRaw, true)) {
+        styleXfBorderIds.push(-1);
+      } else {
+        styleXfBorderIds.push(parseNumAttr(sxf.getAttribute('borderId')) ?? 0);
+      }
+    }
+  }
+
   // 5. CellXfs
   const styles: SCellStyle[] = [];
   const xfsEl = firstChildElement(root, 'cellXfs');
@@ -362,6 +390,22 @@ function parseStyles(
       const fontId = parseNumAttr(xf.getAttribute('fontId')) ?? 0;
       const fillId = parseNumAttr(xf.getAttribute('fillId')) ?? 0;
       const borderId = parseNumAttr(xf.getAttribute('borderId')) ?? 0;
+      const xfId = parseNumAttr(xf.getAttribute('xfId'));
+      const applyBorderRaw = xf.getAttribute('applyBorder');
+
+      let effectiveBorderId = 0;
+      if (borderId > 0) {
+        effectiveBorderId = borderId;
+      } else if (applyBorderRaw !== null && parseBoolAttr(applyBorderRaw, true)) {
+        effectiveBorderId = 0;
+      } else if (
+        xfId !== undefined &&
+        xfId >= 0 &&
+        xfId < styleXfBorderIds.length &&
+        styleXfBorderIds[xfId] > 0
+      ) {
+        effectiveBorderId = styleXfBorderIds[xfId];
+      }
 
       const style: SCellStyle = {
         id,
@@ -374,8 +418,8 @@ function parseStyles(
       if (fills[fillId]) {
         style.fill = { ...fills[fillId]! };
       }
-      if (borders[borderId]) {
-        style.borders = { ...borders[borderId]! };
+      if (effectiveBorderId >= 0 && borders[effectiveBorderId]) {
+        style.borders = { ...borders[effectiveBorderId]! };
       }
 
       const alignEl = firstChildElement(xf, 'alignment');
@@ -541,12 +585,18 @@ function parseWorksheet(
       if (min === undefined || max === undefined) continue;
       const width = parseNumAttr(colEl.getAttribute('width'));
       const hidden = parseBoolAttr(colEl.getAttribute('hidden'));
+      const colStyleIdx = parseNumAttr(colEl.getAttribute('style'));
+      const colStyleId =
+        colStyleIdx !== undefined && colStyleIdx > 0 && colStyleIdx < stylesList.length
+          ? stylesList[colStyleIdx].id
+          : undefined;
       const clampedMax = Math.min(max, min + 512); // avoid runaway ranges like 1..16384
       for (let c = Math.max(1, min); c <= clampedMax; c += 1) {
         const colIdx = c - 1;
         const entry: SColMeta = {};
         if (width !== undefined && width > 0) entry.width = width;
         if (hidden) entry.hidden = true;
+        if (colStyleId) entry.styleId = colStyleId;
         if (Object.keys(entry).length > 0) {
           ws.colMeta[colIdx] = entry;
         }
@@ -569,10 +619,19 @@ function parseWorksheet(
 
       const rowHeight = parseNumAttr(rowEl.getAttribute('ht'));
       const rowHidden = parseBoolAttr(rowEl.getAttribute('hidden'));
-      if ((rowHeight !== undefined && rowHeight > 0) || rowHidden) {
+      const customFormatAttr = rowEl.getAttribute('customFormat');
+      const rowCustomFormat =
+        customFormatAttr === null ? true : parseBoolAttr(customFormatAttr, true);
+      const rowStyleIdx = rowCustomFormat ? parseNumAttr(rowEl.getAttribute('s')) : undefined;
+      const rowStyleId =
+        rowStyleIdx !== undefined && rowStyleIdx > 0 && rowStyleIdx < stylesList.length
+          ? stylesList[rowStyleIdx].id
+          : undefined;
+      if ((rowHeight !== undefined && rowHeight > 0) || rowHidden || rowStyleId) {
         const metaEntry: SRowMeta = {};
         if (rowHeight !== undefined && rowHeight > 0) metaEntry.height = rowHeight;
         if (rowHidden) metaEntry.hidden = true;
+        if (rowStyleId) metaEntry.styleId = rowStyleId;
         ws.rowMeta[rowIdx] = metaEntry;
       }
 

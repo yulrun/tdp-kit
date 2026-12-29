@@ -10,8 +10,12 @@
 
 import * as CFB from 'cfb';
 import type {
+  SBorderStyle,
+  SBorderWeight,
   SCell,
   SCellAlignment,
+  SCellBorders,
+  SCellBorderSide,
   SCellErrorCode,
   SCellFont,
   SCellStyle,
@@ -86,6 +90,7 @@ interface RawBiffXf {
   numFmtId: number;
   alignment?: SCellAlignment;
   fillColor?: string;
+  borders?: SCellBorders;
 }
 
 function readU16(bytes: Uint8Array, pos: number): number {
@@ -321,6 +326,46 @@ function resolvePaletteColor(palette: readonly string[], idx: number): string | 
   return undefined;
 }
 
+function resolveBorderPaletteColor(palette: readonly string[], idx: number): string | undefined {
+  if (idx === 0x41) return '#FFFFFF';
+  return resolvePaletteColor(palette, idx);
+}
+
+function mapBiff8BorderStyle(
+  code: number,
+): { style: SBorderStyle; weight: SBorderWeight } | undefined {
+  switch (code) {
+    case 0x1:
+      return { style: 'thin', weight: 'thin' };
+    case 0x2:
+      return { style: 'medium', weight: 'medium' };
+    case 0x3:
+      return { style: 'dashed', weight: 'thin' };
+    case 0x4:
+      return { style: 'dotted', weight: 'thin' };
+    case 0x5:
+      return { style: 'thick', weight: 'thick' };
+    case 0x6:
+      return { style: 'double', weight: 'thin' };
+    case 0x7:
+      return { style: 'hair', weight: 'thin' };
+    case 0x8:
+      return { style: 'dashed', weight: 'medium' };
+    case 0x9:
+      return { style: 'dashDot', weight: 'thin' };
+    case 0xa:
+      return { style: 'dashDot', weight: 'medium' };
+    case 0xb:
+      return { style: 'dashDotDot', weight: 'thin' };
+    case 0xc:
+      return { style: 'dashDotDot', weight: 'medium' };
+    case 0xd:
+      return { style: 'slantDashDot', weight: 'medium' };
+    default:
+      return undefined;
+  }
+}
+
 /**
  * Reads a legacy binary `.xls` (BIFF8) OLE2 workbook into a canonical `SWorkbook`.
  */
@@ -436,12 +481,47 @@ export function readXlsBytes(bytes: Uint8Array, fileName: string): SWorkbook {
           if (wrapText) alignment.wrapText = true;
 
           let fillColor: string | undefined;
-          if (d.length >= 20) {
-            const fls = (readU16(d, 10) >> 10) & 0x3f;
-            const fgIcv = readU16(d, 18) & 0x7f;
-            if (fls === 1) {
-              fillColor = resolvePaletteColor(palette, fgIcv);
+          let borders: SCellBorders | undefined;
+          if (d.length >= 14) {
+            const w10 = readU16(d, 10);
+            const w12 = readU16(d, 12);
+            const dgLeft = w10 & 0x0f;
+            const dgRight = (w10 >> 4) & 0x0f;
+            const dgTop = (w10 >> 8) & 0x0f;
+            const dgBottom = (w10 >> 12) & 0x0f;
+            const icvLeft = w12 & 0x7f;
+            const icvRight = (w12 >> 7) & 0x7f;
+            let icvTop = 0x40;
+            let icvBottom = 0x40;
+
+            if (d.length >= 20) {
+              const dw14 = readU32(d, 14);
+              icvTop = dw14 & 0x7f;
+              icvBottom = (dw14 >> 7) & 0x7f;
+              const fls = (dw14 >>> 26) & 0x3f;
+              const fgIcv = readU16(d, 18) & 0x7f;
+              if (fls === 1) {
+                fillColor = resolvePaletteColor(palette, fgIcv);
+              }
             }
+
+            const buildSide = (code: number, icv: number): SCellBorderSide | undefined => {
+              const mapped = mapBiff8BorderStyle(code);
+              if (!mapped) return undefined;
+              const color = resolveBorderPaletteColor(palette, icv);
+              return color ? { ...mapped, color } : mapped;
+            };
+
+            const b: SCellBorders = {};
+            const left = buildSide(dgLeft, icvLeft);
+            const right = buildSide(dgRight, icvRight);
+            const top = buildSide(dgTop, icvTop);
+            const bottom = buildSide(dgBottom, icvBottom);
+            if (left) b.left = left;
+            if (right) b.right = right;
+            if (top) b.top = top;
+            if (bottom) b.bottom = bottom;
+            if (Object.keys(b).length > 0) borders = b;
           }
 
           rawXfs.push({
@@ -449,6 +529,7 @@ export function readXlsBytes(bytes: Uint8Array, fileName: string): SWorkbook {
             numFmtId,
             alignment: Object.keys(alignment).length > 0 ? alignment : undefined,
             fillColor,
+            borders,
           });
         }
         break;
@@ -521,7 +602,7 @@ export function readXlsBytes(bytes: Uint8Array, fileName: string): SWorkbook {
     const adjFontIdx = xf.fontIdx >= 5 ? xf.fontIdx - 1 : xf.fontIdx;
     const font = fonts[adjFontIdx];
     const numFmt = customNumFmts.get(xf.numFmtId) ?? getBuiltinNumFmt(xf.numFmtId) ?? 'General';
-    if (!font && !xf.fillColor && !xf.alignment && xf.numFmtId === 0) {
+    if (!font && !xf.fillColor && !xf.borders && !xf.alignment && xf.numFmtId === 0) {
       return undefined;
     }
     const styleInput: Omit<SCellStyle, 'id'> = {
@@ -529,6 +610,7 @@ export function readXlsBytes(bytes: Uint8Array, fileName: string): SWorkbook {
       numFmt,
       font: font ? { ...font } : undefined,
       fill: xf.fillColor ? { pattern: 'solid', color: xf.fillColor } : undefined,
+      borders: xf.borders ? { ...xf.borders } : undefined,
       alignment: xf.alignment ? { ...xf.alignment } : undefined,
     };
     const sid = getOrCreateStyleId(workbook, styleInput);
@@ -601,11 +683,18 @@ export function readXlsBytes(bytes: Uint8Array, fileName: string): SWorkbook {
               const colFirst = readU16(d, 0);
               const colLast = Math.min(readU16(d, 2), colFirst + 256);
               const colDx = readU16(d, 4);
+              const ixfe = readU16(d, 6);
               const grbit = readU16(d, 8);
               const width = Math.round((colDx / 256) * 100) / 100;
               const hidden = (grbit & 0x01) !== 0;
+              const styleId =
+                ixfe > 0 && ixfe < xfToStyleId.length ? xfToStyleId[ixfe] : undefined;
               for (let c = colFirst; c <= colLast; c += 1) {
-                ws.colMeta[c] = { width: width > 0 ? width : undefined, hidden: hidden || undefined };
+                ws.colMeta[c] = {
+                  width: width > 0 ? width : undefined,
+                  hidden: hidden || undefined,
+                  ...(styleId ? { styleId } : {}),
+                };
               }
             }
             break;
@@ -617,10 +706,14 @@ export function readXlsBytes(bytes: Uint8Array, fileName: string): SWorkbook {
               const grbit = readU16(d, 12);
               const hidden = (grbit & 0x0020) !== 0;
               const heightPt = Math.round(((miyRw & 0x7fff) / 20) * 100) / 100;
-              if ((heightPt > 0 && (miyRw & 0x8000) === 0) || hidden) {
+              const ixfe = d.length >= 16 && (grbit & 0x0080) !== 0 ? readU16(d, 14) & 0x0fff : 0;
+              const styleId =
+                ixfe > 0 && ixfe < xfToStyleId.length ? xfToStyleId[ixfe] : undefined;
+              if ((heightPt > 0 && (miyRw & 0x8000) === 0) || hidden || styleId) {
                 ws.rowMeta[rIdx] = {
-                  height: heightPt > 0 ? heightPt : undefined,
-                  hidden: hidden || undefined,
+                  ...(heightPt > 0 && (miyRw & 0x8000) === 0 ? { height: heightPt } : {}),
+                  ...(hidden ? { hidden: true } : {}),
+                  ...(styleId ? { styleId } : {}),
                 };
               }
             }
@@ -650,11 +743,16 @@ export function readXlsBytes(bytes: Uint8Array, fileName: string): SWorkbook {
               for (let m = 0; m < cmcs; m += 1) {
                 const p = 2 + m * 8;
                 if (p + 8 > d.length) break;
-                const startRow = readU16(d, p);
-                const endRow = readU16(d, p + 2);
-                const startCol = readU16(d, p + 4);
-                const endCol = readU16(d, p + 6);
-                ws.merges.push({ startRow, startCol, endRow, endCol });
+                const r1 = readU16(d, p);
+                const r2 = readU16(d, p + 2);
+                const c1 = readU16(d, p + 4);
+                const c2 = readU16(d, p + 6);
+                ws.merges.push({
+                  startRow: Math.min(r1, r2),
+                  startCol: Math.min(c1, c2),
+                  endRow: Math.max(r1, r2),
+                  endCol: Math.max(c1, c2),
+                });
               }
             }
             break;

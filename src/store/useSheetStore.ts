@@ -50,6 +50,8 @@ import { evaluateWorkbook } from '@/core/sheets/formula/evaluator';
 import {
   computeAutoFitColWidthUnits,
   computeAutoFitRowHeightPt,
+  expandRangeForMerges,
+  normalizeSelectionForMerges,
 } from '@/core/sheets/gridGeometry';
 import {
   collectFilterColumnValues,
@@ -150,6 +152,14 @@ function nextConditionalRuleId(): string {
 
 const DEFAULT_CELL_REF: SCellRef = { row: 0, col: 0 };
 const DEFAULT_SELECTION: SRangeRef = { startRow: 0, startCol: 0, endRow: 0, endCol: 0 };
+
+function resolveSheetSelection(
+  ws: SWorksheet | undefined,
+  active: SCellRef,
+  range?: SRangeRef,
+): { activeCell: SCellRef; selection: SRangeRef } {
+  return normalizeSelectionForMerges(active, range, ws?.merges ?? []);
+}
 
 function makeDuplicateSheetName(baseName: string, sheets: readonly SWorksheet[]): string {
   const existing = new Set(sheets.map((s) => s.name.toLowerCase()));
@@ -519,8 +529,7 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         zoom: 1,
         showGridlines: activeSheet ? activeSheet.showGridlines : state.showGridlines,
         showHeadings: activeSheet ? activeSheet.showHeadings : state.showHeadings,
-        activeCell: DEFAULT_CELL_REF,
-        selection: DEFAULT_SELECTION,
+        ...resolveSheetSelection(activeSheet, DEFAULT_CELL_REF),
         statusMessage,
       };
     });
@@ -590,8 +599,7 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       zoom: target.zoom,
       showGridlines: activeSheet ? activeSheet.showGridlines : state.showGridlines,
       showHeadings: activeSheet ? activeSheet.showHeadings : state.showHeadings,
-      activeCell: DEFAULT_CELL_REF,
-      selection: DEFAULT_SELECTION,
+      ...resolveSheetSelection(activeSheet, DEFAULT_CELL_REF),
     });
   },
 
@@ -628,13 +636,14 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
 
       const nextIdx = Math.min(idx, remaining.length - 1);
       const next = remaining[nextIdx];
+      const nextSheet =
+        next.workbook.sheets.find((ws) => ws.id === next.activeSheetId) ?? next.workbook.sheets[0];
       return {
         openWorkbooks: remaining,
         activeWorkbookId: next.id,
         hasOpenWorkbook: true,
         zoom: next.zoom,
-        activeCell: DEFAULT_CELL_REF,
-        selection: DEFAULT_SELECTION,
+        ...resolveSheetSelection(nextSheet, DEFAULT_CELL_REF),
         clipboard: nextClipboard,
       };
     });
@@ -648,10 +657,10 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   setActiveSheet: (sheetId) => {
     set((state) => {
       const active = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
-      if (!active || !active.workbook.sheets.some((ws) => ws.id === sheetId)) return state;
+      const targetSheet = active?.workbook.sheets.find((ws) => ws.id === sheetId);
+      if (!active || !targetSheet) return state;
       return {
-        activeCell: DEFAULT_CELL_REF,
-        selection: DEFAULT_SELECTION,
+        ...resolveSheetSelection(targetSheet, DEFAULT_CELL_REF),
         openWorkbooks: state.openWorkbooks.map((s) => {
           if (s.id !== state.activeWorkbookId) return s;
           return {
@@ -730,8 +739,7 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     cloned.name = makeDuplicateSheetName(source.name, active.workbook.sheets);
 
     set((curr) => ({
-      activeCell: DEFAULT_CELL_REF,
-      selection: DEFAULT_SELECTION,
+      ...resolveSheetSelection(cloned, DEFAULT_CELL_REF),
       ...applyStackMutation(
         curr.openWorkbooks,
         curr.activeWorkbookId,
@@ -758,20 +766,19 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       row: Math.max(0, Math.floor(active.row)),
       col: Math.max(0, Math.floor(active.col)),
     };
-    const nextRange: SRangeRef = range
+    const clampedRange: SRangeRef | undefined = range
       ? normalizeRange({
           startRow: Math.max(0, Math.floor(range.startRow)),
           startCol: Math.max(0, Math.floor(range.startCol)),
           endRow: Math.max(0, Math.floor(range.endRow)),
           endCol: Math.max(0, Math.floor(range.endCol)),
         })
-      : {
-          startRow: clampedActive.row,
-          startCol: clampedActive.col,
-          endRow: clampedActive.row,
-          endCol: clampedActive.col,
-        };
-    set({ activeCell: clampedActive, selection: nextRange });
+      : undefined;
+    set((curr) => {
+      const session = curr.openWorkbooks.find((s) => s.id === curr.activeWorkbookId);
+      const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+      return resolveSheetSelection(ws, clampedActive, clampedRange);
+    });
   },
 
   applyCellPatches: (patches, label = 'Edit Cells', sheetId) => {
@@ -1533,7 +1540,8 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
                 lineStyle: curr.borderLineStyle,
                 weight: curr.borderWeight,
               };
-        const borderMap = computeRangeBorderPatches(curr.selection, preset, resolvedOptions);
+        const norm = expandRangeForMerges(curr.selection, ws.merges);
+        const borderMap = computeRangeBorderPatches(norm, preset, resolvedOptions);
         if (borderMap.size === 0) return wb;
         const draftWb: SWorkbook = { ...wb, styles: { ...wb.styles } };
         const entries: Array<{ row: number; col: number; cell: SCell | undefined }> = [];
@@ -1563,6 +1571,61 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
             cell: existing
               ? { ...existing, styleId: nextStyleId }
               : { value: null, type: 'empty', styleId: nextStyleId },
+          });
+        }
+
+        // Clear facing sides on immediately adjacent neighbor cells outside the selection
+        // so removing or replacing a shared outer border takes effect immediately.
+        const neighborClears = new Map<
+          string,
+          { row: number; col: number; sides: Partial<Record<'top' | 'right' | 'bottom' | 'left', null>> }
+        >();
+        const queueNeighborClear = (
+          nRow: number,
+          nCol: number,
+          facingSide: 'top' | 'right' | 'bottom' | 'left',
+        ) => {
+          if (nRow < 0 || nCol < 0) return;
+          const nKey = cellKey(nRow, nCol);
+          if (borderMap.has(nKey)) return;
+          const nCell = ws.cells[nKey];
+          if (!nCell?.styleId) return;
+          if (!wb.styles[nCell.styleId]?.borders?.[facingSide]) return;
+          let rec = neighborClears.get(nKey);
+          if (!rec) {
+            rec = { row: nRow, col: nCol, sides: {} };
+            neighborClears.set(nKey, rec);
+          }
+          rec.sides[facingSide] = null;
+        };
+
+        for (let c = norm.startCol; c <= norm.endCol; c += 1) {
+          if (preset === 'none' || borderMap.get(cellKey(norm.startRow, c))?.top) {
+            queueNeighborClear(norm.startRow - 1, c, 'bottom');
+          }
+          if (preset === 'none' || borderMap.get(cellKey(norm.endRow, c))?.bottom) {
+            queueNeighborClear(norm.endRow + 1, c, 'top');
+          }
+        }
+        for (let r = norm.startRow; r <= norm.endRow; r += 1) {
+          if (preset === 'none' || borderMap.get(cellKey(r, norm.startCol))?.left) {
+            queueNeighborClear(r, norm.startCol - 1, 'right');
+          }
+          if (preset === 'none' || borderMap.get(cellKey(r, norm.endCol))?.right) {
+            queueNeighborClear(r, norm.endCol + 1, 'left');
+          }
+        }
+
+        for (const [nKey, rec] of neighborClears.entries()) {
+          const existing = ws.cells[nKey];
+          if (!existing) continue;
+          const baseStyle = existing.styleId ? wb.styles[existing.styleId] : undefined;
+          const merged = mergeCellStyle(baseStyle, { borders: rec.sides });
+          const nextStyleId = getOrCreateStyleId(draftWb, merged);
+          entries.push({
+            row: rec.row,
+            col: rec.col,
+            cell: { ...existing, styleId: nextStyleId },
           });
         }
 
@@ -1630,16 +1693,21 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   },
 
   mergeSelection: (center = false) => {
-    set((curr) =>
-      applyStackMutation(
+    set((curr) => {
+      const session = curr.openWorkbooks.find((s) => s.id === curr.activeWorkbookId);
+      const activeWs = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+      const expandedSel = activeWs
+        ? expandRangeForMerges(curr.selection, activeWs.merges)
+        : normalizeRange(curr.selection);
+      const mutated = applyStackMutation(
         curr.openWorkbooks,
         curr.activeWorkbookId,
         (wb, stack) => {
           const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
           if (!ws) return wb;
-          const update = computeMergeRangeUpdate(ws, curr.selection);
+          const update = computeMergeRangeUpdate(ws, expandedSel);
           if (!update) return wb;
-          const norm = normalizeRange(curr.selection);
+          const norm = normalizeRange(expandedSel);
           const label = center ? 'Merge & Center' : 'Merge Cells';
           stack.beginTransaction(label);
           let nextWb = stack.execute(createSetMergesCommand(ws.id, update.merges, label), wb);
@@ -1677,8 +1745,16 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
           return nextWb;
         },
         center ? 'Merged and centered cells.' : 'Merged cells.',
-      ),
-    );
+      );
+      if (!activeWs || (expandedSel.startRow === expandedSel.endRow && expandedSel.startCol === expandedSel.endCol)) {
+        return mutated;
+      }
+      return {
+        ...mutated,
+        activeCell: { row: expandedSel.startRow, col: expandedSel.startCol },
+        selection: expandedSel,
+      };
+    });
   },
 
   unmergeSelection: () => {
