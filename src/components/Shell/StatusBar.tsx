@@ -1,4 +1,7 @@
+import { useMemo } from 'react';
 import { AlertTriangle, CheckCircle2, Maximize2, Table2, X } from 'lucide-react';
+import { computeSelectionStats } from '@/core/sheets/selectionStats';
+import { countAutoFilterRecords } from '@/core/sheets/sortFilter';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -49,16 +52,51 @@ export function StatusBar() {
   const setSheetZoom = useSheetStore((s) => s.setZoom);
   const sheetStatusMessage = useSheetStore((s) => s.statusMessage);
   const setSheetStatusMessage = useSheetStore((s) => s.setStatusMessage);
+  const sheetSelection = useSheetStore((s) => s.selection);
 
   const isSheetActive = hasOpenWorkbook && activeMode === 'sheet';
+  const wbSession = isSheetActive
+    ? openWorkbooks.find((w) => w.id === activeWorkbookId)
+    : undefined;
+  const activeSheet =
+    wbSession?.workbook.sheets.find((ws) => ws.id === wbSession.activeSheetId) ??
+    wbSession?.workbook.sheets[0];
+
+  const isMultiCellSelection =
+    sheetSelection.startRow !== sheetSelection.endRow ||
+    sheetSelection.startCol !== sheetSelection.endCol;
+
+  const selectionStats = useMemo(() => {
+    if (!isSheetActive || !activeSheet || !isMultiCellSelection) return null;
+    return computeSelectionStats(activeSheet, sheetSelection);
+  }, [isSheetActive, activeSheet, sheetSelection, isMultiCellSelection]);
+
+  const filterCounts = useMemo(() => {
+    if (!isSheetActive || !activeSheet?.autoFilter) return null;
+    return countAutoFilterRecords(activeSheet, activeSheet.autoFilter);
+  }, [isSheetActive, activeSheet]);
+
   if (isSheetActive) {
-    const wbSession = openWorkbooks.find((w) => w.id === activeWorkbookId);
     const sheets = wbSession?.workbook.sheets ?? [];
     const activeSheetIdx = Math.max(
       0,
       sheets.findIndex((ws) => ws.id === wbSession?.activeSheetId),
     );
     const sourceFormat = wbSession?.workbook.metadata.sourceFormat ?? 'new';
+
+    const copyStat = (label: string, value: string) => {
+      try {
+        void navigator.clipboard?.writeText(value);
+      } catch {
+        // Ignore clipboard denial
+      }
+      setSheetStatusMessage(`Copied ${label}: ${value}`);
+    };
+
+    const fmtStat = (n: number): string =>
+      Number.isInteger(n)
+        ? n.toLocaleString()
+        : n.toLocaleString(undefined, { maximumFractionDigits: 4 });
 
     return (
       <footer className="no-print flex h-6 shrink-0 items-center justify-between border-t border-[#D2D0CE] bg-[#F3F2F1] px-2.5 text-[11px] text-[#605E5C] select-none">
@@ -70,9 +108,17 @@ export function StatusBar() {
             {sourceFormat}
           </span>
           <span className="shrink-0 text-[#185A36]">Ready</span>
+          {filterCounts && (
+            <span
+              data-testid="sheet-filter-count-pill"
+              className="shrink-0 rounded bg-[#E7F2EB] px-1.5 py-0.5 text-[10px] font-medium text-[#185A36]"
+            >
+              {filterCounts.visible} of {filterCounts.total} records
+            </span>
+          )}
           {sheetStatusMessage && (
             <span className="flex min-w-0 items-center gap-1 border-l border-[#D2D0CE] pl-3 text-[#217346]">
-              <span className="max-w-[360px] truncate">{sheetStatusMessage}</span>
+              <span className="max-w-[300px] truncate">{sheetStatusMessage}</span>
               <button
                 type="button"
                 onClick={() => setSheetStatusMessage(null)}
@@ -86,6 +132,61 @@ export function StatusBar() {
         </div>
 
         <div className="flex shrink-0 items-center gap-2.5">
+          {selectionStats && selectionStats.nonEmptyCount > 0 && (
+            <div
+              data-testid="sheet-selection-stats"
+              className="flex items-center gap-2 border-r border-[#D2D0CE] pr-2.5 text-[10.5px] tabular-nums"
+            >
+              {selectionStats.numericCount > 0 && selectionStats.average !== null && (
+                <button
+                  type="button"
+                  title="Click to copy Average"
+                  onClick={() => copyStat('Average', fmtStat(selectionStats.average!))}
+                  className="rounded px-1 hover:bg-[#E7F2EB] hover:text-[#185A36]"
+                >
+                  Avg: <span className="font-semibold text-[#201F1E]">{fmtStat(selectionStats.average)}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                title="Click to copy Count"
+                onClick={() => copyStat('Count', String(selectionStats.nonEmptyCount))}
+                className="rounded px-1 hover:bg-[#E7F2EB] hover:text-[#185A36]"
+              >
+                Count: <span className="font-semibold text-[#201F1E]">{selectionStats.nonEmptyCount}</span>
+              </button>
+              {selectionStats.numericCount > 0 && selectionStats.min !== null && (
+                <button
+                  type="button"
+                  title="Click to copy Min"
+                  onClick={() => copyStat('Min', fmtStat(selectionStats.min!))}
+                  className="rounded px-1 hover:bg-[#E7F2EB] hover:text-[#185A36]"
+                >
+                  Min: <span className="font-semibold text-[#201F1E]">{fmtStat(selectionStats.min)}</span>
+                </button>
+              )}
+              {selectionStats.numericCount > 0 && selectionStats.max !== null && (
+                <button
+                  type="button"
+                  title="Click to copy Max"
+                  onClick={() => copyStat('Max', fmtStat(selectionStats.max!))}
+                  className="rounded px-1 hover:bg-[#E7F2EB] hover:text-[#185A36]"
+                >
+                  Max: <span className="font-semibold text-[#201F1E]">{fmtStat(selectionStats.max)}</span>
+                </button>
+              )}
+              {selectionStats.numericCount > 0 && selectionStats.sum !== null && (
+                <button
+                  type="button"
+                  title="Click to copy Sum"
+                  onClick={() => copyStat('Sum', fmtStat(selectionStats.sum!))}
+                  className="rounded px-1 hover:bg-[#E7F2EB] hover:text-[#185A36]"
+                >
+                  Sum: <span className="font-semibold text-[#201F1E]">{fmtStat(selectionStats.sum)}</span>
+                </button>
+              )}
+            </div>
+          )}
           <div className="flex items-center gap-1.5">
             <input
               type="range"

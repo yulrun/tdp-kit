@@ -31,6 +31,7 @@ export interface WorkspaceStoreState {
 
   setActiveMode: (mode: DocumentToolMode) => void;
   toggleSheetInspectorPane: () => void;
+  setShowSheetInspectorPane: (open: boolean) => void;
   activateVisioDocument: (docId: string) => void;
   activateSheetWorkbook: (workbookId: string) => void;
   createNewVisioDocument: (template?: TemplateId) => string;
@@ -76,6 +77,8 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set) => ({
 
   toggleSheetInspectorPane: () =>
     set((state) => ({ showSheetInspectorPane: !state.showSheetInspectorPane })),
+
+  setShowSheetInspectorPane: (open) => set({ showSheetInspectorPane: open }),
 
   activateVisioDocument: (docId) => {
     const editor = useEditorStore.getState();

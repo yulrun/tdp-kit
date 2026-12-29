@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -52,26 +53,44 @@ export function SheetTabs({
 
   const [editingSheetId, setEditingSheetId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
-  const [menuSheetId, setMenuSheetId] = useState<string | null>(null);
+  const [menuState, setMenuState] = useState<{ sheetId: string; x: number; y: number } | null>(null);
   const [showListMenu, setShowListMenu] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
 
+  const menuSheetId = menuState?.sheetId ?? null;
+
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
-      if (menuSheetId && menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuSheetId(null);
+      if (menuState && menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuState(null);
       }
       if (showListMenu && listRef.current && !listRef.current.contains(e.target as Node)) {
         setShowListMenu(false);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuState(null);
+        setShowListMenu(false);
+      }
+    };
     document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [menuSheetId, showListMenu]);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuState, showListMenu]);
+
+  const openMenuAt = (sheetId: string, x: number, y: number) => {
+    const clampedX = Math.max(8, Math.min(x, window.innerWidth - 208));
+    const clampedY = Math.max(12, Math.min(y, window.innerHeight - 12));
+    setMenuState({ sheetId, x: clampedX, y: clampedY });
+  };
 
   const startRename = (ws: SWorksheet) => {
-    setMenuSheetId(null);
+    setMenuState(null);
     setEditingSheetId(ws.id);
     setEditingName(ws.name);
   };
@@ -186,7 +205,7 @@ export function SheetTabs({
               draggable={!isEditing}
               onDragStart={(e) => {
                 setDraggingId(ws.id);
-                setMenuSheetId(null);
+                setMenuState(null);
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', ws.id);
               }}
@@ -214,6 +233,12 @@ export function SheetTabs({
               }}
               onClick={() => onSelectSheet(ws.id)}
               onDoubleClick={() => startRename(ws)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onSelectSheet(ws.id);
+                openMenuAt(ws.id, e.clientX, e.clientY);
+              }}
               className={`group relative flex h-[25px] shrink-0 cursor-pointer items-center gap-1 rounded-b-[2px] border-x border-b px-2.5 text-[11px] transition-colors ${
                 isActive
                   ? 'border-[#C8C6C4] bg-white font-semibold text-[#185A36]'
@@ -256,7 +281,12 @@ export function SheetTabs({
                   aria-label={`Actions for ${ws.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setMenuSheetId((prev) => (prev === ws.id ? null : ws.id));
+                    if (menuSheetId === ws.id) {
+                      setMenuState(null);
+                    } else {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      openMenuAt(ws.id, rect.left, rect.top - 4);
+                    }
                   }}
                   className={`flex h-4 w-4 items-center justify-center rounded-sm text-[#605E5C] transition-opacity hover:bg-[#D2D0CE] hover:text-[#201F1E] ${
                     menuSheetId === ws.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
@@ -270,92 +300,105 @@ export function SheetTabs({
         })}
       </div>
 
-      {/* Tab Actions Menu Popover */}
-      {activeMenuSheet && (
-        <div
-          ref={menuRef}
-          className="absolute bottom-[32px] left-12 z-50 w-[196px] rounded border border-[#C8C6C4] bg-white py-1 text-[11px] text-[#323130] shadow-lg"
-        >
-          <div className="truncate border-b border-[#EDEBE9] px-2.5 py-1 text-[10.5px] font-semibold text-[#605E5C]">
-            {activeMenuSheet.name}
-          </div>
-          <button
-            type="button"
-            onClick={() => startRename(activeMenuSheet)}
-            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[#E7F2EB]"
-          >
-            <Pencil className="h-3.5 w-3.5 text-[#605E5C]" />
-            Rename
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onDuplicateSheet(activeMenuSheet.id);
-              setMenuSheetId(null);
+      {/* Portaled Tab Actions Menu Popover */}
+      {activeMenuSheet &&
+        menuState &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            data-testid="sheet-tab-context-menu"
+            style={{
+              position: 'fixed',
+              left: menuState.x,
+              bottom: Math.max(8, window.innerHeight - menuState.y),
+              zIndex: 9999,
             }}
-            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[#E7F2EB]"
+            onContextMenu={(e) => e.preventDefault()}
+            className="w-[196px] rounded border border-[#C8C6C4] bg-white py-1 text-[11px] text-[#323130] shadow-lg select-none"
           >
-            <Copy className="h-3.5 w-3.5 text-[#605E5C]" />
-            Duplicate
-          </button>
-
-          <div className="my-1 border-t border-[#EDEBE9]" />
-          <div className="px-2.5 py-1">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium text-[#605E5C]">
-              <Palette className="h-3 w-3" />
-              Tab Color
+            <div className="truncate border-b border-[#EDEBE9] px-2.5 py-1 text-[10.5px] font-semibold text-[#605E5C]">
+              {activeMenuSheet.name}
             </div>
-            <div className="flex flex-wrap items-center gap-1">
-              {TAB_COLOR_SWATCHES.map((color) => (
+            <button
+              type="button"
+              onClick={() => startRename(activeMenuSheet)}
+              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[#E7F2EB]"
+            >
+              <Pencil className="h-3.5 w-3.5 text-[#605E5C]" />
+              Rename
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onDuplicateSheet(activeMenuSheet.id);
+                setMenuState(null);
+              }}
+              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[#E7F2EB]"
+            >
+              <Copy className="h-3.5 w-3.5 text-[#605E5C]" />
+              Duplicate
+            </button>
+
+            <div className="my-1 border-t border-[#EDEBE9]" />
+            <div className="px-2.5 py-1">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium text-[#605E5C]">
+                <Palette className="h-3 w-3" />
+                Tab Color
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {TAB_COLOR_SWATCHES.map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    title={color}
+                    aria-label={`Set tab color ${color}`}
+                    onClick={() => {
+                      onSetTabColor(activeMenuSheet.id, color);
+                      setMenuState(null);
+                    }}
+                    className={`h-4 w-4 rounded-sm border transition-transform hover:scale-110 ${
+                      activeMenuSheet.tabColor === color
+                        ? 'border-[#201F1E] ring-1 ring-[#201F1E]'
+                        : 'border-black/15'
+                    }`}
+                    style={{ backgroundColor: color }}
+                  />
+                ))}
                 <button
-                  key={color}
                   type="button"
-                  title={color}
-                  aria-label={`Set tab color ${color}`}
+                  title="No color"
                   onClick={() => {
-                    onSetTabColor(activeMenuSheet.id, color);
-                    setMenuSheetId(null);
+                    onSetTabColor(activeMenuSheet.id, undefined);
+                    setMenuState(null);
                   }}
-                  className={`h-4 w-4 rounded-sm border transition-transform hover:scale-110 ${
-                    activeMenuSheet.tabColor === color
-                      ? 'border-[#201F1E] ring-1 ring-[#201F1E]'
-                      : 'border-black/15'
-                  }`}
-                  style={{ backgroundColor: color }}
-                />
-              ))}
-              <button
-                type="button"
-                title="No color"
-                onClick={() => {
-                  onSetTabColor(activeMenuSheet.id, undefined);
-                  setMenuSheetId(null);
-                }}
-                className="ml-0.5 rounded border border-[#C8C6C4] px-1.5 py-0.5 text-[9.5px] text-[#605E5C] hover:bg-[#F3F2F1]"
-              >
-                None
-              </button>
+                  className="ml-0.5 rounded border border-[#C8C6C4] px-1.5 py-0.5 text-[9.5px] text-[#605E5C] hover:bg-[#F3F2F1]"
+                >
+                  None
+                </button>
+              </div>
             </div>
-          </div>
 
-          {sheets.length > 1 && (
-            <>
-              <div className="my-1 border-t border-[#EDEBE9]" />
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteSheet(activeMenuSheet.id);
-                  setMenuSheetId(null);
-                }}
-                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[#A4262C] hover:bg-[#FDE7E9]"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete
-              </button>
-            </>
-          )}
-        </div>
-      )}
+            {sheets.length > 1 && (
+              <>
+                <div className="my-1 border-t border-[#EDEBE9]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteSheet(activeMenuSheet.id);
+                    setMenuState(null);
+                  }}
+                  className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[#A4262C] hover:bg-[#FDE7E9]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </button>
+              </>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

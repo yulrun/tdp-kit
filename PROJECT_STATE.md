@@ -369,3 +369,35 @@
   - `src/components/Sheets/SheetFormulaBar.tsx` — portaled formula autocomplete (`sheet-formula-autocomplete`) and active call signature tooltip (`sheet-formula-signature`) to `document.body` (`fixed z-[9999]`, viewport-clamped, updates on `resize` / capture-phase `scroll`).
   - `src/components/Sheets/SheetGrid.tsx` — added CSS stacking isolation (`isolate`) on root container, gated inline cell editor & fill handle on `isActiveQuadrant` (preventing duplicate editors in frozen panes), and portaled inline cell autocomplete (`sheet-cell-autocomplete`) to `document.body` (`fixed z-[9999]`, flips above when near bottom edge).
 - **Verified:** `npm run typecheck` (0 errors), `npm run test` (**37/37 files, 473/473 passed**), `npm run build` (`tsc -b && vite build`, 1,972 modules, 2.00s). Zero Visio files or `src/core/sheets/` files modified.
+
+## Pass 38 — MT5: Full Dynamic Excel/Sheets Ribbon, Context Menus, Sheet Inspector & Freeze Panes Fix
+- **Pure-TS Core Modules & Types (`src/types/sheets.ts`, `src/core/sheets/` — zero React/DOM imports, zero new npm deps):**
+  - `src/types/sheets.ts` — added `SConditionalFormatOperator`, `SConditionalFormatStyle`, `SConditionalFormatRule`, `SAutoFilterColumn`, `SAutoFilterState`, and optional `conditionalFormats` / `autoFilter` fields on `SWorksheet`.
+  - `src/core/sheets/workbookFactory.ts` — deep-clones `conditionalFormats` and `autoFilter` in `createEmptyWorksheet` and `cloneWorksheet`.
+  - `src/core/sheets/styleUtils.ts` — `NUMBER_FORMAT_PRESETS`, `FONT_FAMILY_OPTIONS`, `FONT_SIZE_OPTIONS`, `SStylePatch`, `mergeCellStyle`, `adjustNumberFormatDecimals`, `computeRangeBorderPatches`, `computeMergeRangeUpdate`, `computeUnmergeRangeUpdate`, `detectAutoSumRange`, and `resolveFreezePanesTarget`.
+  - `src/core/sheets/selectionStats.ts` — `computeSelectionStats` (skips hidden rows, sparse iteration on large ranges).
+  - `src/core/sheets/sortFilter.ts` — `computeSortedRangeCells` (blanks last, shifts formula row refs), `detectFilterTableRange`, `getFilterCellToken`, `collectFilterColumnValues`, `computeAutoFilterHiddenRows`, `countAutoFilterRecords`, `computeRemoveDuplicates`, `findMatchingCells`, and `computeReplaceEntries`.
+  - `src/core/sheets/conditionalFormatting.ts` — `evaluateWorksheetConditionalFormatting` (17 operators including `dataBar`, `colorScale`, `topN`, `bottomN`, `aboveAverage`, `belowAverage`, `duplicateValues`, `uniqueValues`, and `formula`; respects `stopIfTrue` and Excel rule priority so earlier rules win on conflicting properties while non-conflicting properties merge) + `CONDITIONAL_STYLE_PRESETS`.
+  - `src/core/sheets/formula/audit.ts` — `traceCellPrecedents` and `traceCellDependents`.
+  - `src/core/sheets/commandStack.ts` — added `createApplyStyleRangeCommand`, `createSetConditionalFormatsCommand`, `createSetAutoFilterCommand`, `createSetNamedRangesCommand`, and `createSetPrintSetupCommand`.
+- **Freeze Panes Bug Fix:**
+  - **Root cause:** `SheetRibbon.tsx` previously called `setFreezePanes(activeCell.row, activeCell.col)`, which at default `A1 (0, 0)` was a silent no-op and rendered broken copy (`Keep rows 1–0 and cols 1–0 visible`).
+  - **Fix:** Added pure-TS `resolveFreezePanesTarget(activeCell, selection, rowCount, colCount)` (defaults `A1` → `(1, 1)`, handles full-row and full-column selections, formats human-readable axis copy) and updated the View tab Freeze Panes menu with a prominent Unfreeze Panes option when frozen.
+- **Store & UI Wiring (zero Visio files modified):**
+  - `src/store/useWorkspaceStore.ts` — added `setShowSheetInspectorPane(open: boolean)`.
+  - `src/store/useSheetStore.ts` — added `showFormulas`, `sheetInspectorTab`, `formatPainterStyle`, `formulaAudit`, `showFindReplace`, `findReplaceMode`, and full MT5 actions (formatting, borders, alignment, merge/unmerge, AutoSum, paste special, sort/AutoFilter, remove duplicates, conditional formatting CRUD, named ranges CRUD, notes/hyperlinks, hide/unhide rows/cols, print setup, find/replace, format painter, formula audit).
+  - `src/components/Sheets/SheetContextMenu.tsx` — portaled (`fixed z-[9999]`) Fluent context menu with nested submenus, viewport clamping, and Escape/outside dismissal.
+  - `src/components/Sheets/SheetDialogs.tsx` — `SheetFindReplacePanel`, `SheetNoteDialog`, `SheetHyperlinkDialog`, and `SheetDefineNameDialog` (zero `window.prompt()` / `window.alert()`).
+  - `src/components/Sheets/SheetRibbon.tsx` — complete 7-tab Fluent ribbon (`Home`, `Insert`, `Page Layout`, `Formulas`, `Data`, `Review`, `View`) keeping `h-[90px]` body height, portaled popovers, and fixed Freeze Panes.
+  - `src/components/Sheets/SheetInspectorDock.tsx` — collapsible 3-tab dock (`Format`, `Rules`, `Audit`).
+  - `src/components/Sheets/SheetGrid.tsx` — conditional formatting (styles + behind-text Data Bars), `showFormulas`, note indicator/tooltip, safe `Ctrl/Cmd+Click` hyperlinks, AutoFilter header buttons & portaled filter popover, formula audit outlines, cell/row/col right-click context menu callbacks, Format Painter mode, keyboard shortcuts, and solid `bg-[#F3F2F1]` on sticky band.
+  - `src/components/Sheets/SheetTabs.tsx` — portaled (`fixed z-[9999]`) upward-opening tab context menu on right-click and `...` button.
+  - `src/components/Sheets/SheetWorkspace.tsx` — wired new `SheetGrid` props, context menus, Find & Replace panel, Note/Hyperlink dialogs, and Format Painter banner.
+  - `src/components/Shell/StatusBar.tsx` — live selection aggregates (`Avg`, `Count`, `Min`, `Max`, `Sum` with click-to-copy) and filtered record count pill (`X of Y records`).
+- **Tests:**
+  - Added `src/core/sheets/mt5RibbonInspector.test.ts` (19 tests covering Freeze Panes resolution & undo/redo, `styleUtils`, `selectionStats`, `conditionalFormatting` including rule priority and `colorScale` interpolation, `sortFilter`, `formula/audit`, and `useSheetStore` MT5 end-to-end actions).
+- **Verified:**
+  - `grep` confirmed zero React/DOM imports or globals in `src/core/sheets/`.
+  - `git status -s` confirmed zero Visio files modified (`src/store/useEditorStore.ts` and Visio `src/core/*` untouched).
+  - `npm run typecheck` (0 errors), `npm run test` (**38/38 files, 492/492 passed**), `npm run build` (`tsc -b && vite build`, 1,979 modules, 2.10s).
+- **Open caveats:** Google Sheets URL import, Print/PDF export, and IndexedDB AutoSave/Save-Before-Close arrive in **MT6**. Split-Screen Dual-Workspace Mode (`Visio | Sheets`) arrives in **MT7**.

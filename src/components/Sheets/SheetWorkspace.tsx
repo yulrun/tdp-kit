@@ -1,13 +1,49 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, FileSpreadsheet } from 'lucide-react';
-import { cellKey, formatRangeA1 } from '@/core/sheets/cellAddress';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownZA,
+  ArrowUpAZ,
+  ClipboardPaste,
+  Copy,
+  Eraser,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  Filter,
+  GitBranch,
+  Link2,
+  MessageSquare,
+  Paintbrush,
+  Rows3,
+  Scissors,
+  Snowflake,
+  Trash2,
+} from 'lucide-react';
+import { cellKey, formatRangeA1, normalizeRange } from '@/core/sheets/cellAddress';
 import { insertOrReplaceRefInFormula } from '@/core/sheets/formula/formulaEditing';
+import { computeVirtualDimensions } from '@/core/sheets/gridGeometry';
+import { resolveFreezePanesTarget } from '@/core/sheets/styleUtils';
 import { formatCellInput } from '@/core/sheets/workbookFactory';
 import { useSheetStore } from '@/store/useSheetStore';
-import type { SRangeRef } from '@/types/sheets';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import type { SCellRef, SRangeRef } from '@/types/sheets';
+import { SheetContextMenu, type SheetContextMenuItem } from './SheetContextMenu';
+import {
+  SheetFindReplacePanel,
+  SheetHyperlinkDialog,
+  SheetNoteDialog,
+} from './SheetDialogs';
 import { SheetFormulaBar } from './SheetFormulaBar';
 import { SheetGrid, type SheetGridScrollHandle } from './SheetGrid';
 import { SheetTabs } from './SheetTabs';
+
+interface ContextMenuState {
+  kind: 'cell' | 'row' | 'col';
+  x: number;
+  y: number;
+  row: number;
+  col: number;
+}
 
 export function SheetWorkspace() {
   const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
@@ -15,6 +51,9 @@ export function SheetWorkspace() {
   const showFormulaBar = useSheetStore((s) => s.showFormulaBar);
   const showGridlines = useSheetStore((s) => s.showGridlines);
   const showHeadings = useSheetStore((s) => s.showHeadings);
+  const showFormulas = useSheetStore((s) => s.showFormulas);
+  const formatPainterStyle = useSheetStore((s) => s.formatPainterStyle);
+  const formulaAudit = useSheetStore((s) => s.formulaAudit);
   const zoom = useSheetStore((s) => s.zoom);
   const activeCell = useSheetStore((s) => s.activeCell);
   const selection = useSheetStore((s) => s.selection);
@@ -30,16 +69,47 @@ export function SheetWorkspace() {
   const setSelection = useSheetStore((s) => s.setSelection);
   const setCellInput = useSheetStore((s) => s.setCellInput);
   const clearCellRange = useSheetStore((s) => s.clearCellRange);
+  const clearSelection = useSheetStore((s) => s.clearSelection);
   const fillRangeFromSource = useSheetStore((s) => s.fillRangeFromSource);
   const copySelection = useSheetStore((s) => s.copySelection);
   const pasteClipboard = useSheetStore((s) => s.pasteClipboard);
+  const pasteSpecial = useSheetStore((s) => s.pasteSpecial);
   const clearClipboard = useSheetStore((s) => s.clearClipboard);
   const setColWidth = useSheetStore((s) => s.setColWidth);
   const setRowHeight = useSheetStore((s) => s.setRowHeight);
   const autoFitColumns = useSheetStore((s) => s.autoFitColumns);
   const autoFitRows = useSheetStore((s) => s.autoFitRows);
+  const insertRows = useSheetStore((s) => s.insertRows);
+  const deleteRows = useSheetStore((s) => s.deleteRows);
+  const insertCols = useSheetStore((s) => s.insertCols);
+  const deleteCols = useSheetStore((s) => s.deleteCols);
+  const hideRows = useSheetStore((s) => s.hideRows);
+  const unhideRows = useSheetStore((s) => s.unhideRows);
+  const hideCols = useSheetStore((s) => s.hideCols);
+  const unhideCols = useSheetStore((s) => s.unhideCols);
+  const setFreezePanes = useSheetStore((s) => s.setFreezePanes);
+  const sortSelection = useSheetStore((s) => s.sortSelection);
+  const toggleAutoFilter = useSheetStore((s) => s.toggleAutoFilter);
+  const setAutoFilterColumn = useSheetStore((s) => s.setAutoFilterColumn);
+  const getAutoFilterColumnValues = useSheetStore((s) => s.getAutoFilterColumnValues);
+  const toggleBold = useSheetStore((s) => s.toggleBold);
+  const toggleItalic = useSheetStore((s) => s.toggleItalic);
+  const toggleUnderline = useSheetStore((s) => s.toggleUnderline);
+  const autoSumSelection = useSheetStore((s) => s.autoSumSelection);
+  const toggleSheetViewOption = useSheetStore((s) => s.toggleSheetViewOption);
+  const setShowFindReplace = useSheetStore((s) => s.setShowFindReplace);
+  const setSheetInspectorTab = useSheetStore((s) => s.setSheetInspectorTab);
+  const applyFormatPainter = useSheetStore((s) => s.applyFormatPainter);
+  const cancelFormatPainter = useSheetStore((s) => s.cancelFormatPainter);
+  const tracePrecedents = useSheetStore((s) => s.tracePrecedents);
+  const traceDependents = useSheetStore((s) => s.traceDependents);
+  const clearFormulaAudit = useSheetStore((s) => s.clearFormulaAudit);
+  const setCellComment = useSheetStore((s) => s.setCellComment);
+  const setCellHyperlink = useSheetStore((s) => s.setCellHyperlink);
   const undo = useSheetStore((s) => s.undo);
   const redo = useSheetStore((s) => s.redo);
+
+  const setShowSheetInspectorPane = useWorkspaceStore((s) => s.setShowSheetInspectorPane);
 
   const gridHandleRef = useRef<SheetGridScrollHandle | null>(null);
   const formulaBarInputRef = useRef<HTMLInputElement | null>(null);
@@ -49,6 +119,9 @@ export function SheetWorkspace() {
   const [draft, setDraft] = useState('');
   const [caretPos, setCaretPos] = useState(0);
   const activeRefSpanRef = useRef<{ start: number; end: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [noteDialogCell, setNoteDialogCell] = useState<SCellRef | null>(null);
+  const [linkDialogCell, setLinkDialogCell] = useState<SCellRef | null>(null);
 
   const session = openWorkbooks.find((s) => s.id === activeWorkbookId);
   const workbook = session?.workbook;
@@ -63,6 +136,7 @@ export function SheetWorkspace() {
     setIsEditing(false);
     setDraft('');
     setCaretPos(0);
+    setContextMenu(null);
     activeRefSpanRef.current = null;
   }, [activeWorkbookId, activeSheet?.id]);
 
@@ -167,7 +241,363 @@ export function SheetWorkspace() {
     [setSelection],
   );
 
+  const openFormatInspector = useCallback(() => {
+    setSheetInspectorTab('format');
+    setShowSheetInspectorPane(true);
+  }, [setSheetInspectorTab, setShowSheetInspectorPane]);
+
+  const contextMenuItems = useMemo<SheetContextMenuItem[]>(() => {
+    if (!contextMenu || !activeSheet) return [];
+    const norm = normalizeRange(selection);
+    const rowIndices: number[] = [];
+    for (let r = norm.startRow; r <= norm.endRow; r += 1) rowIndices.push(r);
+    const colIndices: number[] = [];
+    for (let c = norm.startCol; c <= norm.endCol; c += 1) colIndices.push(c);
+
+    if (contextMenu.kind === 'row') {
+      const count = rowIndices.length;
+      const labelSuffix = count > 1 ? ` (${count} rows)` : '';
+      return [
+        {
+          id: 'ins-row',
+          label: `Insert Row Above${labelSuffix}`,
+          icon: <Rows3 className="h-3.5 w-3.5" />,
+          onSelect: () => insertRows(norm.startRow, count, activeSheet.id),
+        },
+        {
+          id: 'del-row',
+          label: `Delete Row${labelSuffix}`,
+          icon: <Trash2 className="h-3.5 w-3.5" />,
+          danger: true,
+          onSelect: () => deleteRows(norm.startRow, count, activeSheet.id),
+        },
+        { id: 'sep-r1', separator: true },
+        {
+          id: 'hide-row',
+          label: `Hide Row${labelSuffix}`,
+          icon: <EyeOff className="h-3.5 w-3.5" />,
+          onSelect: () => hideRows(rowIndices, activeSheet.id),
+        },
+        {
+          id: 'unhide-row',
+          label: `Unhide Row${labelSuffix}`,
+          icon: <Eye className="h-3.5 w-3.5" />,
+          onSelect: () => unhideRows(rowIndices, activeSheet.id),
+        },
+        {
+          id: 'autofit-row',
+          label: 'AutoFit Row Height',
+          onSelect: () => autoFitRows(rowIndices, activeSheet.id),
+        },
+        { id: 'sep-r2', separator: true },
+        {
+          id: 'clear-row',
+          label: 'Clear Contents',
+          icon: <Eraser className="h-3.5 w-3.5" />,
+          onSelect: () => clearSelection('contents'),
+        },
+        {
+          id: 'fmt-row',
+          label: 'Format Cells...',
+          icon: <Paintbrush className="h-3.5 w-3.5" />,
+          onSelect: openFormatInspector,
+        },
+      ];
+    }
+
+    if (contextMenu.kind === 'col') {
+      const count = colIndices.length;
+      const labelSuffix = count > 1 ? ` (${count} cols)` : '';
+      return [
+        {
+          id: 'ins-col',
+          label: `Insert Column Left${labelSuffix}`,
+          onSelect: () => insertCols(norm.startCol, count, activeSheet.id),
+        },
+        {
+          id: 'del-col',
+          label: `Delete Column${labelSuffix}`,
+          icon: <Trash2 className="h-3.5 w-3.5" />,
+          danger: true,
+          onSelect: () => deleteCols(norm.startCol, count, activeSheet.id),
+        },
+        { id: 'sep-c1', separator: true },
+        {
+          id: 'hide-col',
+          label: `Hide Column${labelSuffix}`,
+          icon: <EyeOff className="h-3.5 w-3.5" />,
+          onSelect: () => hideCols(colIndices, activeSheet.id),
+        },
+        {
+          id: 'unhide-col',
+          label: `Unhide Column${labelSuffix}`,
+          icon: <Eye className="h-3.5 w-3.5" />,
+          onSelect: () => unhideCols(colIndices, activeSheet.id),
+        },
+        {
+          id: 'autofit-col',
+          label: 'AutoFit Column Width',
+          onSelect: () => autoFitColumns(colIndices, activeSheet.id),
+        },
+        { id: 'sep-c2', separator: true },
+        {
+          id: 'sort-asc',
+          label: 'Sort A to Z',
+          icon: <ArrowUpAZ className="h-3.5 w-3.5" />,
+          onSelect: () => sortSelection('asc', { col: contextMenu.col }),
+        },
+        {
+          id: 'sort-desc',
+          label: 'Sort Z to A',
+          icon: <ArrowDownZA className="h-3.5 w-3.5" />,
+          onSelect: () => sortSelection('desc', { col: contextMenu.col }),
+        },
+        {
+          id: 'toggle-filter',
+          label: activeSheet.autoFilter ? 'Turn Off AutoFilter' : 'Turn On AutoFilter',
+          icon: <Filter className="h-3.5 w-3.5" />,
+          onSelect: () => toggleAutoFilter(),
+        },
+        { id: 'sep-c3', separator: true },
+        {
+          id: 'clear-col',
+          label: 'Clear Contents',
+          icon: <Eraser className="h-3.5 w-3.5" />,
+          onSelect: () => clearSelection('contents'),
+        },
+        {
+          id: 'fmt-col',
+          label: 'Format Cells...',
+          icon: <Paintbrush className="h-3.5 w-3.5" />,
+          onSelect: openFormatInspector,
+        },
+      ];
+    }
+
+    // Cell context menu
+    const isFrozen = activeSheet.frozenRows > 0 || activeSheet.frozenCols > 0;
+    const { rowCount, colCount } = computeVirtualDimensions(activeSheet);
+    const freezeTarget = resolveFreezePanesTarget(
+      { row: contextMenu.row, col: contextMenu.col },
+      selection,
+      rowCount,
+      colCount,
+    );
+    const targetCell = activeSheet.cells[cellKey(contextMenu.row, contextMenu.col)];
+    return [
+      {
+        id: 'cut',
+        label: 'Cut',
+        shortcut: 'Ctrl+X',
+        icon: <Scissors className="h-3.5 w-3.5" />,
+        onSelect: () => void copySelection(true),
+      },
+      {
+        id: 'copy',
+        label: 'Copy',
+        shortcut: 'Ctrl+C',
+        icon: <Copy className="h-3.5 w-3.5" />,
+        onSelect: () => void copySelection(false),
+      },
+      {
+        id: 'paste',
+        label: 'Paste',
+        shortcut: 'Ctrl+V',
+        icon: <ClipboardPaste className="h-3.5 w-3.5" />,
+        disabled: !clipboard,
+        onSelect: () => pasteClipboard(),
+      },
+      {
+        id: 'paste-special',
+        label: 'Paste Special',
+        disabled: !clipboard,
+        submenu: [
+          {
+            id: 'ps-values',
+            label: 'Values Only',
+            onSelect: () => pasteSpecial('values'),
+          },
+          {
+            id: 'ps-formulas',
+            label: 'Formulas Only',
+            onSelect: () => pasteSpecial('formulas'),
+          },
+          {
+            id: 'ps-formats',
+            label: 'Formats Only',
+            onSelect: () => pasteSpecial('formats'),
+          },
+        ],
+      },
+      { id: 'sep-1', separator: true },
+      {
+        id: 'ins-row-cell',
+        label: 'Insert Row Above',
+        onSelect: () => insertRows(norm.startRow, 1, activeSheet.id),
+      },
+      {
+        id: 'ins-col-cell',
+        label: 'Insert Column Left',
+        onSelect: () => insertCols(norm.startCol, 1, activeSheet.id),
+      },
+      {
+        id: 'del-row-cell',
+        label: 'Delete Row',
+        danger: true,
+        onSelect: () => deleteRows(norm.startRow, 1, activeSheet.id),
+      },
+      {
+        id: 'del-col-cell',
+        label: 'Delete Column',
+        danger: true,
+        onSelect: () => deleteCols(norm.startCol, 1, activeSheet.id),
+      },
+      { id: 'sep-2', separator: true },
+      {
+        id: 'fmt-cells',
+        label: 'Format Cells...',
+        icon: <Paintbrush className="h-3.5 w-3.5" />,
+        onSelect: openFormatInspector,
+      },
+      {
+        id: 'clear-sub',
+        label: 'Clear',
+        icon: <Eraser className="h-3.5 w-3.5" />,
+        submenu: [
+          {
+            id: 'clear-contents',
+            label: 'Clear Contents',
+            onSelect: () => clearSelection('contents'),
+          },
+          {
+            id: 'clear-formats',
+            label: 'Clear Formats',
+            onSelect: () => clearSelection('formats'),
+          },
+          {
+            id: 'clear-all',
+            label: 'Clear All',
+            onSelect: () => clearSelection('all'),
+          },
+        ],
+      },
+      { id: 'sep-3', separator: true },
+      {
+        id: 'sort-sub',
+        label: 'Sort',
+        icon: <ArrowUpAZ className="h-3.5 w-3.5" />,
+        submenu: [
+          {
+            id: 'sort-asc-cell',
+            label: 'Sort A to Z',
+            onSelect: () => sortSelection('asc', { col: contextMenu.col }),
+          },
+          {
+            id: 'sort-desc-cell',
+            label: 'Sort Z to A',
+            onSelect: () => sortSelection('desc', { col: contextMenu.col }),
+          },
+        ],
+      },
+      {
+        id: 'filter-cell',
+        label: activeSheet.autoFilter ? 'Turn Off AutoFilter' : 'Filter',
+        icon: <Filter className="h-3.5 w-3.5" />,
+        onSelect: () => toggleAutoFilter(),
+      },
+      { id: 'sep-4', separator: true },
+      {
+        id: 'note-cell',
+        label: targetCell?.comment ? 'Edit Note...' : 'Insert Note...',
+        icon: <MessageSquare className="h-3.5 w-3.5" />,
+        onSelect: () => setNoteDialogCell({ row: contextMenu.row, col: contextMenu.col }),
+      },
+      {
+        id: 'link-cell',
+        label: targetCell?.hyperlink ? 'Edit Hyperlink...' : 'Insert Hyperlink...',
+        icon: <Link2 className="h-3.5 w-3.5" />,
+        onSelect: () => setLinkDialogCell({ row: contextMenu.row, col: contextMenu.col }),
+      },
+      {
+        id: 'freeze-cell',
+        label: isFrozen ? 'Unfreeze Panes' : `Freeze Panes (${freezeTarget.description})`,
+        icon: <Snowflake className="h-3.5 w-3.5" />,
+        onSelect: () => {
+          if (isFrozen) setFreezePanes(0, 0, activeSheet.id);
+          else setFreezePanes(freezeTarget.frozenRows, freezeTarget.frozenCols, activeSheet.id);
+        },
+      },
+      {
+        id: 'audit-sub',
+        label: 'Formula Audit',
+        icon: <GitBranch className="h-3.5 w-3.5" />,
+        submenu: [
+          {
+            id: 'trace-prec',
+            label: 'Trace Precedents',
+            onSelect: () => {
+              tracePrecedents({ row: contextMenu.row, col: contextMenu.col }, activeSheet.id);
+              setSheetInspectorTab('audit');
+              setShowSheetInspectorPane(true);
+            },
+          },
+          {
+            id: 'trace-dep',
+            label: 'Trace Dependents',
+            onSelect: () => {
+              traceDependents({ row: contextMenu.row, col: contextMenu.col }, activeSheet.id);
+              setSheetInspectorTab('audit');
+              setShowSheetInspectorPane(true);
+            },
+          },
+          {
+            id: 'clear-audit',
+            label: 'Clear Audit Arrows',
+            disabled: !formulaAudit,
+            onSelect: () => clearFormulaAudit(),
+          },
+        ],
+      },
+    ];
+  }, [
+    contextMenu,
+    activeSheet,
+    selection,
+    clipboard,
+    formulaAudit,
+    insertRows,
+    deleteRows,
+    insertCols,
+    deleteCols,
+    hideRows,
+    unhideRows,
+    hideCols,
+    unhideCols,
+    autoFitRows,
+    autoFitColumns,
+    clearSelection,
+    openFormatInspector,
+    sortSelection,
+    toggleAutoFilter,
+    copySelection,
+    pasteClipboard,
+    pasteSpecial,
+    setFreezePanes,
+    tracePrecedents,
+    traceDependents,
+    clearFormulaAudit,
+    setSheetInspectorTab,
+    setShowSheetInspectorPane,
+  ]);
+
   if (!session || !workbook || !activeSheet) return null;
+
+  const noteCellData = noteDialogCell
+    ? activeSheet.cells[cellKey(noteDialogCell.row, noteDialogCell.col)]
+    : undefined;
+  const linkCellData = linkDialogCell
+    ? activeSheet.cells[cellKey(linkDialogCell.row, linkDialogCell.col)]
+    : undefined;
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden bg-white">
@@ -212,6 +642,15 @@ export function SheetWorkspace() {
               Legacy .xls — Save upgrades to .xlsx
             </span>
           )}
+          {formatPainterStyle && (
+            <button
+              type="button"
+              onClick={cancelFormatPainter}
+              className="rounded bg-[#217346] px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-[#185A36]"
+            >
+              Format Painter Active (Esc to cancel)
+            </button>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2 text-[10.5px] text-[#217346]/90">
           <span>
@@ -239,6 +678,9 @@ export function SheetWorkspace() {
         clipboard={clipboard}
         showGridlines={showGridlines}
         showHeadings={showHeadings}
+        showFormulas={showFormulas}
+        formatPainterActive={Boolean(formatPainterStyle)}
+        formulaAudit={formulaAudit}
         zoom={zoom}
         isEditing={isEditing}
         editSource={editSource}
@@ -263,6 +705,31 @@ export function SheetWorkspace() {
         onAutoFitRows={(rows) => autoFitRows(rows, activeSheet.id)}
         onUndo={undo}
         onRedo={redo}
+        onApplyFormatPainter={applyFormatPainter}
+        onCancelFormatPainter={cancelFormatPainter}
+        onCellContextMenu={(e, row, col) =>
+          setContextMenu({ kind: 'cell', x: e.clientX, y: e.clientY, row, col })
+        }
+        onRowHeaderContextMenu={(e, row) =>
+          setContextMenu({ kind: 'row', x: e.clientX, y: e.clientY, row, col: 0 })
+        }
+        onColHeaderContextMenu={(e, col) =>
+          setContextMenu({ kind: 'col', x: e.clientX, y: e.clientY, row: 0, col })
+        }
+        onToggleBold={toggleBold}
+        onToggleItalic={toggleItalic}
+        onToggleUnderline={toggleUnderline}
+        onOpenFindReplace={(mode) => setShowFindReplace(true, mode)}
+        onAutoSum={() => autoSumSelection()}
+        onToggleShowFormulas={() => toggleSheetViewOption('showFormulas')}
+        onSortAutoFilter={(col, dir) => {
+          if (activeSheet.autoFilter) {
+            setSelection(activeCell, activeSheet.autoFilter.range);
+          }
+          sortSelection(dir, { hasHeader: true, col });
+        }}
+        onSetAutoFilterColumn={setAutoFilterColumn}
+        onGetAutoFilterColumnValues={getAutoFilterColumnValues}
         scrollHandleRef={gridHandleRef}
       />
 
@@ -278,6 +745,61 @@ export function SheetWorkspace() {
         onReorderSheet={reorderWorksheet}
         onSetTabColor={setWorksheetTabColor}
       />
+
+      {/* Floating Find & Replace Panel */}
+      <SheetFindReplacePanel />
+
+      {/* Portaled Right-Click Context Menu */}
+      {contextMenu && (
+        <SheetContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={contextMenuItems}
+          onClose={() => setContextMenu(null)}
+          testId={`sheet-${contextMenu.kind}-context-menu`}
+        />
+      )}
+
+      {/* Context Menu Dialogs */}
+      {noteDialogCell && (
+        <SheetNoteDialog
+          open
+          cellRef={noteDialogCell}
+          initialComment={noteCellData?.comment}
+          onSave={(comment) =>
+            setCellComment(noteDialogCell.row, noteDialogCell.col, comment, activeSheet.id)
+          }
+          onRemove={() =>
+            setCellComment(noteDialogCell.row, noteDialogCell.col, undefined, activeSheet.id)
+          }
+          onClose={() => setNoteDialogCell(null)}
+        />
+      )}
+      {linkDialogCell && (
+        <SheetHyperlinkDialog
+          open
+          cellRef={linkDialogCell}
+          initialUrl={linkCellData?.hyperlink}
+          initialText={
+            linkCellData && linkCellData.value !== null && linkCellData.value !== undefined
+              ? String(linkCellData.value)
+              : ''
+          }
+          onSave={(url, displayText) =>
+            setCellHyperlink(
+              linkDialogCell.row,
+              linkDialogCell.col,
+              url,
+              displayText || undefined,
+              activeSheet.id,
+            )
+          }
+          onRemove={() =>
+            setCellHyperlink(linkDialogCell.row, linkDialogCell.col, undefined, undefined, activeSheet.id)
+          }
+          onClose={() => setLinkDialogCell(null)}
+        />
+      )}
     </div>
   );
 }

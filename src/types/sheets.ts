@@ -134,6 +134,57 @@ export interface SPrintSetup {
   headings?: boolean;
 }
 
+export type SConditionalFormatOperator =
+  | 'greaterThan'
+  | 'lessThan'
+  | 'between'
+  | 'equalTo'
+  | 'notEqualTo'
+  | 'textContains'
+  | 'blank'
+  | 'notBlank'
+  | 'duplicateValues'
+  | 'uniqueValues'
+  | 'topN'
+  | 'bottomN'
+  | 'aboveAverage'
+  | 'belowAverage'
+  | 'dataBar'
+  | 'colorScale'
+  | 'formula';
+
+export interface SConditionalFormatStyle {
+  fillColor?: string;
+  textColor?: string;
+  bold?: boolean;
+  italic?: boolean;
+  barColor?: string;
+  minColor?: string;
+  midColor?: string;
+  maxColor?: string;
+}
+
+export interface SConditionalFormatRule {
+  id: string;
+  range: SRangeRef;
+  operator: SConditionalFormatOperator;
+  value1?: string;
+  value2?: string;
+  style: SConditionalFormatStyle;
+  stopIfTrue?: boolean;
+  priority?: number;
+}
+
+export interface SAutoFilterColumn {
+  allowedValues?: string[];
+  search?: string;
+}
+
+export interface SAutoFilterState {
+  range: SRangeRef;
+  columns: Record<number, SAutoFilterColumn>;
+}
+
 export interface SParseWarning {
   code: string;
   message: string;
@@ -170,6 +221,8 @@ export interface SWorksheet {
   defaultColWidth?: number;
   defaultRowHeight?: number;
   printSetup?: SPrintSetup;
+  conditionalFormats?: SConditionalFormatRule[];
+  autoFilter?: SAutoFilterState;
   xmlPath?: string;
   sheetId?: number;
   rId?: string;

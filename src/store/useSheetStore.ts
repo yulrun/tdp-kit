@@ -4,7 +4,7 @@
  */
 
 import { create } from 'zustand';
-import { cellKey, expandRange, normalizeRange } from '@/core/sheets/cellAddress';
+import { cellKey, expandRange, formatRangeA1, normalizeRange } from '@/core/sheets/cellAddress';
 import {
   buildPastePatchesFromInternal,
   buildPastePatchesFromMatrix,
@@ -15,6 +15,7 @@ import {
 } from '@/core/sheets/clipboard';
 import {
   createAddSheetCommand,
+  createApplyStyleRangeCommand,
   createBatchColMetaCommand,
   createBatchRowMetaCommand,
   createDeleteColsCommand,
@@ -25,9 +26,14 @@ import {
   createInsertRowsCommand,
   createRenameSheetCommand,
   createReorderSheetCommand,
+  createSetAutoFilterCommand,
   createSetCellCommand,
   createSetCellsBatchCommand,
+  createSetConditionalFormatsCommand,
   createSetFreezePanesCommand,
+  createSetMergesCommand,
+  createSetNamedRangesCommand,
+  createSetPrintSetupCommand,
   createSetSheetTabColorCommand,
   createSetStyleCommand,
   SheetCommandStack,
@@ -35,30 +41,109 @@ import {
 } from '@/core/sheets/commandStack';
 import { computeDragFillPatches } from '@/core/sheets/fillSeries';
 import { readWorkbookBytes, writeWorkbookBytes } from '@/core/sheets/formats/io';
+import {
+  traceCellDependents,
+  traceCellPrecedents,
+  type AuditCellLink,
+} from '@/core/sheets/formula/audit';
 import { evaluateWorkbook } from '@/core/sheets/formula/evaluator';
 import {
   computeAutoFitColWidthUnits,
   computeAutoFitRowHeightPt,
 } from '@/core/sheets/gridGeometry';
 import {
+  collectFilterColumnValues,
+  computeAutoFilterHiddenRows,
+  computeRemoveDuplicates,
+  computeReplaceEntries,
+  computeSortedRangeCells,
+  detectFilterTableRange,
+  type FindOptions,
+} from '@/core/sheets/sortFilter';
+import {
+  adjustNumberFormatDecimals,
+  computeMergeRangeUpdate,
+  computeRangeBorderPatches,
+  computeUnmergeRangeUpdate,
+  detectAutoSumRange,
+  FONT_SIZE_OPTIONS,
+  mergeCellStyle,
+  type BorderPreset,
+  type SStylePatch,
+} from '@/core/sheets/styleUtils';
+import {
+  cloneCellStyle,
   cloneWorksheet,
   createEmptyWorkbook,
   createEmptyWorksheet,
   getNextWorksheetName,
+  getOrCreateStyleId,
   parseUserCellInput,
 } from '@/core/sheets/workbookFactory';
 import type {
   OpenWorkbookSession,
+  SAutoFilterColumn,
+  SCell,
   SCellRef,
+  SCellStyle,
   SColMeta,
+  SConditionalFormatRule,
   SheetRibbonTabId,
+  SNamedRange,
   SpreadsheetFormat,
+  SPrintSetup,
   SRangeRef,
   SRowMeta,
   SWorkbook,
   SWorksheet,
 } from '@/types/sheets';
 import { clearDocumentFileHandle } from '@/utils/fileSystemAccess';
+
+export type SheetInspectorTabId = 'format' | 'rules' | 'audit';
+
+export interface FormulaAuditState {
+  sourceSheetId: string;
+  sourceCell: SCellRef;
+  precedents: AuditCellLink[];
+  dependents: AuditCellLink[];
+}
+
+export type PasteSpecialMode = 'values' | 'formulas' | 'formats';
+
+const SPARSE_STYLE_THRESHOLD = 2000;
+let cfRuleSeq = 1;
+
+function collectTargetStyleCoords(ws: SWorksheet, range: SRangeRef): SCellRef[] {
+  const norm = normalizeRange(range);
+  const rows = Math.max(0, norm.endRow - norm.startRow + 1);
+  const cols = Math.max(0, norm.endCol - norm.startCol + 1);
+  if (rows * cols <= SPARSE_STYLE_THRESHOLD) {
+    return expandRange(norm);
+  }
+  const coords: SCellRef[] = [];
+  for (const k of Object.keys(ws.cells)) {
+    const [rs, cs] = k.split(':');
+    const row = Number(rs);
+    const col = Number(cs);
+    if (row >= norm.startRow && row <= norm.endRow && col >= norm.startCol && col <= norm.endCol) {
+      coords.push({ row, col });
+    }
+  }
+  return coords;
+}
+
+function getActiveCellStyle(
+  wb: SWorkbook,
+  ws: SWorksheet,
+  activeCell: SCellRef,
+): SCellStyle | undefined {
+  const cell = ws.cells[cellKey(activeCell.row, activeCell.col)];
+  return cell?.styleId ? wb.styles[cell.styleId] : undefined;
+}
+
+function nextConditionalRuleId(): string {
+  return `cf-${Date.now()}-${cfRuleSeq++}`;
+}
 
 const DEFAULT_CELL_REF: SCellRef = { row: 0, col: 0 };
 const DEFAULT_SELECTION: SRangeRef = { startRow: 0, startCol: 0, endRow: 0, endCol: 0 };
@@ -167,6 +252,12 @@ export interface SheetStoreState {
   showFormulaBar: boolean;
   showGridlines: boolean;
   showHeadings: boolean;
+  showFormulas: boolean;
+  sheetInspectorTab: SheetInspectorTabId;
+  formatPainterStyle: Omit<SCellStyle, 'id'> | null;
+  formulaAudit: FormulaAuditState | null;
+  showFindReplace: boolean;
+  findReplaceMode: 'find' | 'replace';
   zoom: number;
   statusMessage: string | null;
   activeCell: SCellRef;
@@ -208,7 +299,77 @@ export interface SheetStoreState {
   undo: () => void;
   redo: () => void;
   setActiveRibbonTab: (tab: SheetRibbonTabId) => void;
-  toggleSheetViewOption: (key: 'showFormulaBar' | 'showGridlines' | 'showHeadings') => void;
+  toggleSheetViewOption: (
+    key: 'showFormulaBar' | 'showGridlines' | 'showHeadings' | 'showFormulas',
+  ) => void;
+  setSheetInspectorTab: (tab: SheetInspectorTabId) => void;
+  startFormatPainter: () => void;
+  applyFormatPainter: (targetRange?: SRangeRef) => void;
+  cancelFormatPainter: () => void;
+  tracePrecedents: (targetCell?: SCellRef, sheetId?: string) => void;
+  traceDependents: (targetCell?: SCellRef, sheetId?: string) => void;
+  clearFormulaAudit: () => void;
+  setShowFindReplace: (open: boolean, mode?: 'find' | 'replace') => void;
+
+  // MT5 Formatting & Editing Actions
+  applyStylePatchToSelection: (patch: SStylePatch, label?: string, range?: SRangeRef) => void;
+  toggleBold: () => void;
+  toggleItalic: () => void;
+  toggleUnderline: () => void;
+  toggleStrike: () => void;
+  setFontFamily: (family: string) => void;
+  setFontSize: (size: number) => void;
+  stepFontSize: (delta: 1 | -1) => void;
+  setFontColor: (color: string | null) => void;
+  setFillColor: (color: string | null) => void;
+  setHorizontalAlignment: (horizontal: 'left' | 'center' | 'right' | 'justify' | null) => void;
+  setVerticalAlignment: (vertical: 'top' | 'middle' | 'bottom' | null) => void;
+  toggleWrapText: () => void;
+  adjustIndent: (delta: 1 | -1) => void;
+  setNumberFormat: (numFmt: string, numFmtId?: number) => void;
+  adjustDecimals: (delta: 1 | -1) => void;
+  applyBorderPreset: (preset: BorderPreset, color?: string) => void;
+  clearSelection: (mode: 'contents' | 'formats' | 'all') => void;
+  mergeSelection: (center?: boolean) => void;
+  unmergeSelection: () => void;
+  autoSumSelection: (fnName?: string) => void;
+  pasteSpecial: (mode: PasteSpecialMode) => void;
+
+  // MT5 Data, Rules, Names, Notes, Links, Layout
+  sortSelection: (direction: 'asc' | 'desc', options?: { hasHeader?: boolean; col?: number }) => void;
+  toggleAutoFilter: () => void;
+  setAutoFilterColumn: (col: number, colFilter: SAutoFilterColumn | undefined) => void;
+  clearAutoFilter: () => void;
+  getAutoFilterColumnValues: (col: number) => string[];
+  removeDuplicatesInSelection: (keyCols?: number[], hasHeader?: boolean) => number;
+  addConditionalFormat: (rule: Omit<SConditionalFormatRule, 'id'>) => string;
+  updateConditionalFormat: (ruleId: string, patch: Partial<Omit<SConditionalFormatRule, 'id'>>) => void;
+  deleteConditionalFormat: (ruleId: string) => void;
+  clearConditionalFormats: (rangeOnly?: boolean) => void;
+  addNamedRange: (nr: SNamedRange) => boolean;
+  updateNamedRange: (originalName: string, next: SNamedRange, originalSheetId?: string) => boolean;
+  deleteNamedRange: (name: string, sheetId?: string) => void;
+  setCellComment: (row: number, col: number, comment: string | undefined, sheetId?: string) => void;
+  setCellHyperlink: (
+    row: number,
+    col: number,
+    hyperlink: string | undefined,
+    displayText?: string,
+    sheetId?: string,
+  ) => void;
+  hideRows: (rows: number[], sheetId?: string) => void;
+  unhideRows: (rows: number[], sheetId?: string) => void;
+  hideCols: (cols: number[], sheetId?: string) => void;
+  unhideCols: (cols: number[], sheetId?: string) => void;
+  updatePrintSetup: (patch: Partial<SPrintSetup>, sheetId?: string) => void;
+  replaceInSheet: (
+    query: string,
+    replacement: string,
+    options?: FindOptions,
+    replaceAll?: boolean,
+    targetCell?: SCellRef,
+  ) => number;
+
   setZoom: (zoom: number) => void;
   setStatusMessage: (msg: string | null) => void;
   resetStore: () => void;
@@ -222,6 +383,12 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   showFormulaBar: true,
   showGridlines: true,
   showHeadings: true,
+  showFormulas: false,
+  sheetInspectorTab: 'format',
+  formatPainterStyle: null,
+  formulaAudit: null,
+  showFindReplace: false,
+  findReplaceMode: 'find',
   zoom: 1,
   statusMessage: null,
   activeCell: DEFAULT_CELL_REF,
@@ -1052,6 +1219,1198 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       [key]: !state[key],
     })),
 
+  setSheetInspectorTab: (tab) => set({ sheetInspectorTab: tab }),
+
+  startFormatPainter: () => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!session) return;
+    const ws = session.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!ws) return;
+    const st = getActiveCellStyle(session.workbook, ws, state.activeCell);
+    const copied: Omit<SCellStyle, 'id'> = st
+      ? (() => {
+          const cloned = cloneCellStyle(st);
+          const { id: _id, ...rest } = cloned;
+          return rest;
+        })()
+      : { numFmt: 'General', numFmtId: 0 };
+    set({
+      formatPainterStyle: copied,
+      statusMessage: 'Format Painter active: select target cells to apply formatting (Esc to cancel).',
+    });
+  },
+
+  applyFormatPainter: (targetRange) => {
+    const state = get();
+    const styleCopy = state.formatPainterStyle;
+    if (!styleCopy) return;
+    const range = targetRange ?? state.selection;
+    set((curr) => ({
+      formatPainterStyle: null,
+      ...applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+          if (!ws) return wb;
+          const coords = collectTargetStyleCoords(ws, range);
+          if (coords.length === 0) return wb;
+          const draftWb: SWorkbook = { ...wb, styles: { ...wb.styles } };
+          const styleId = getOrCreateStyleId(draftWb, styleCopy);
+          const entries = coords.map((ref) => {
+            const existing = ws.cells[cellKey(ref.row, ref.col)];
+            const nextCell: SCell = existing
+              ? { ...existing, styleId }
+              : { value: null, type: 'empty', styleId };
+            return { row: ref.row, col: ref.col, cell: nextCell };
+          });
+          return stack.execute(
+            createApplyStyleRangeCommand(ws.id, entries, draftWb.styles, 'Format Painter'),
+            wb,
+          );
+        },
+        'Applied copied formatting.',
+      ),
+    }));
+  },
+
+  cancelFormatPainter: () => set({ formatPainterStyle: null }),
+
+  tracePrecedents: (targetCell, sheetId) => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!session) return;
+    const sid = sheetId ?? session.activeSheetId;
+    const cellRef = targetCell ?? state.activeCell;
+    const precedents = traceCellPrecedents(session.workbook, sid, cellRef.row, cellRef.col);
+    const sameSource =
+      state.formulaAudit &&
+      state.formulaAudit.sourceSheetId === sid &&
+      state.formulaAudit.sourceCell.row === cellRef.row &&
+      state.formulaAudit.sourceCell.col === cellRef.col;
+    set({
+      formulaAudit: {
+        sourceSheetId: sid,
+        sourceCell: { ...cellRef },
+        precedents,
+        dependents: sameSource ? state.formulaAudit!.dependents : [],
+      },
+      statusMessage:
+        precedents.length > 0
+          ? `Found ${precedents.length} precedent reference${precedents.length === 1 ? '' : 's'}.`
+          : 'No precedent references found for this cell.',
+    });
+  },
+
+  traceDependents: (targetCell, sheetId) => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!session) return;
+    const sid = sheetId ?? session.activeSheetId;
+    const cellRef = targetCell ?? state.activeCell;
+    const dependents = traceCellDependents(session.workbook, sid, cellRef.row, cellRef.col);
+    const sameSource =
+      state.formulaAudit &&
+      state.formulaAudit.sourceSheetId === sid &&
+      state.formulaAudit.sourceCell.row === cellRef.row &&
+      state.formulaAudit.sourceCell.col === cellRef.col;
+    set({
+      formulaAudit: {
+        sourceSheetId: sid,
+        sourceCell: { ...cellRef },
+        precedents: sameSource ? state.formulaAudit!.precedents : [],
+        dependents,
+      },
+      statusMessage:
+        dependents.length > 0
+          ? `Found ${dependents.length} dependent formula${dependents.length === 1 ? '' : 's'}.`
+          : 'No dependent formulas reference this cell.',
+    });
+  },
+
+  clearFormulaAudit: () => set({ formulaAudit: null }),
+
+  setShowFindReplace: (open, mode) =>
+    set((state) => ({
+      showFindReplace: open,
+      findReplaceMode: mode ?? state.findReplaceMode,
+    })),
+
+  applyStylePatchToSelection: (patch, label = 'Format Cells', range) => {
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+        if (!ws) return wb;
+        const targetRange = range ?? curr.selection;
+        const coords = collectTargetStyleCoords(ws, targetRange);
+        if (coords.length === 0) return wb;
+
+        const draftWb: SWorkbook = { ...wb, styles: { ...wb.styles } };
+        const entries: Array<{ row: number; col: number; cell: SCell | undefined }> = [];
+
+        for (const ref of coords) {
+          const existing = ws.cells[cellKey(ref.row, ref.col)];
+          const baseStyle = existing?.styleId ? wb.styles[existing.styleId] : undefined;
+          const merged = mergeCellStyle(baseStyle, patch);
+          const nextStyleId = getOrCreateStyleId(draftWb, merged);
+          const nextCell: SCell = existing
+            ? { ...existing, styleId: nextStyleId }
+            : { value: null, type: 'empty', styleId: nextStyleId };
+          entries.push({ row: ref.row, col: ref.col, cell: nextCell });
+        }
+
+        return stack.execute(
+          createApplyStyleRangeCommand(ws.id, entries, draftWb.styles, label),
+          wb,
+        );
+      }),
+    );
+  },
+
+  toggleBold: () => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return;
+    const activeStyle = getActiveCellStyle(session.workbook, ws, state.activeCell);
+    const next = !activeStyle?.font?.bold;
+    state.applyStylePatchToSelection({ font: { bold: next ? true : null } }, next ? 'Bold' : 'Unbold');
+  },
+
+  toggleItalic: () => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return;
+    const activeStyle = getActiveCellStyle(session.workbook, ws, state.activeCell);
+    const next = !activeStyle?.font?.italic;
+    state.applyStylePatchToSelection(
+      { font: { italic: next ? true : null } },
+      next ? 'Italic' : 'Unitalic',
+    );
+  },
+
+  toggleUnderline: () => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return;
+    const activeStyle = getActiveCellStyle(session.workbook, ws, state.activeCell);
+    const next = !activeStyle?.font?.underline;
+    state.applyStylePatchToSelection(
+      { font: { underline: next ? true : null } },
+      next ? 'Underline' : 'Remove Underline',
+    );
+  },
+
+  toggleStrike: () => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return;
+    const activeStyle = getActiveCellStyle(session.workbook, ws, state.activeCell);
+    const next = !activeStyle?.font?.strike;
+    state.applyStylePatchToSelection(
+      { font: { strike: next ? true : null } },
+      next ? 'Strikethrough' : 'Remove Strikethrough',
+    );
+  },
+
+  setFontFamily: (family) => {
+    get().applyStylePatchToSelection({ font: { family } }, 'Font Family');
+  },
+
+  setFontSize: (size) => {
+    const clamped = Math.max(6, Math.min(96, Math.round(size)));
+    get().applyStylePatchToSelection({ font: { size: clamped } }, 'Font Size');
+  },
+
+  stepFontSize: (delta) => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return;
+    const currSize = getActiveCellStyle(session.workbook, ws, state.activeCell)?.font?.size ?? 11;
+    let nextSize = currSize;
+    if (delta > 0) {
+      nextSize = FONT_SIZE_OPTIONS.find((s) => s > currSize) ?? Math.min(96, currSize + 2);
+    } else {
+      const lower = [...FONT_SIZE_OPTIONS].reverse().find((s) => s < currSize);
+      nextSize = lower ?? Math.max(6, currSize - 1);
+    }
+    state.setFontSize(nextSize);
+  },
+
+  setFontColor: (color) => {
+    get().applyStylePatchToSelection({ font: { color } }, 'Font Color');
+  },
+
+  setFillColor: (color) => {
+    get().applyStylePatchToSelection(
+      { fill: color ? { pattern: 'solid', color } : null },
+      'Fill Color',
+    );
+  },
+
+  setHorizontalAlignment: (horizontal) => {
+    get().applyStylePatchToSelection({ alignment: { horizontal } }, 'Horizontal Alignment');
+  },
+
+  setVerticalAlignment: (vertical) => {
+    get().applyStylePatchToSelection({ alignment: { vertical } }, 'Vertical Alignment');
+  },
+
+  toggleWrapText: () => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return;
+    const next = !getActiveCellStyle(session.workbook, ws, state.activeCell)?.alignment?.wrapText;
+    state.applyStylePatchToSelection({ alignment: { wrapText: next ? true : null } }, 'Wrap Text');
+  },
+
+  adjustIndent: (delta) => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return;
+    const currIndent =
+      getActiveCellStyle(session.workbook, ws, state.activeCell)?.alignment?.indent ?? 0;
+    const nextIndent = Math.max(0, Math.min(12, currIndent + delta));
+    state.applyStylePatchToSelection(
+      { alignment: { indent: nextIndent === 0 ? null : nextIndent } },
+      delta > 0 ? 'Increase Indent' : 'Decrease Indent',
+    );
+  },
+
+  setNumberFormat: (numFmt, numFmtId) => {
+    get().applyStylePatchToSelection(
+      { numFmt, numFmtId: numFmtId ?? null },
+      'Number Format',
+    );
+  },
+
+  adjustDecimals: (delta) => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return;
+    const currFmt = getActiveCellStyle(session.workbook, ws, state.activeCell)?.numFmt;
+    const nextFmt = adjustNumberFormatDecimals(currFmt, delta);
+    state.applyStylePatchToSelection(
+      { numFmt: nextFmt, numFmtId: null },
+      delta > 0 ? 'Increase Decimal' : 'Decrease Decimal',
+    );
+  },
+
+  applyBorderPreset: (preset, color = '#000000') => {
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+        if (!ws) return wb;
+        const borderMap = computeRangeBorderPatches(curr.selection, preset, color);
+        if (borderMap.size === 0) return wb;
+        const draftWb: SWorkbook = { ...wb, styles: { ...wb.styles } };
+        const entries: Array<{ row: number; col: number; cell: SCell | undefined }> = [];
+
+        for (const [key, borders] of borderMap.entries()) {
+          const [rs, cs] = key.split(':');
+          const row = Number(rs);
+          const col = Number(cs);
+          const existing = ws.cells[key];
+          const baseStyle = existing?.styleId ? wb.styles[existing.styleId] : undefined;
+          const patch: SStylePatch =
+            borders === null
+              ? { borders: null }
+              : {
+                  borders: {
+                    ...(borders.top ? { top: borders.top } : {}),
+                    ...(borders.right ? { right: borders.right } : {}),
+                    ...(borders.bottom ? { bottom: borders.bottom } : {}),
+                    ...(borders.left ? { left: borders.left } : {}),
+                  },
+                };
+          const merged = mergeCellStyle(baseStyle, patch);
+          const nextStyleId = getOrCreateStyleId(draftWb, merged);
+          entries.push({
+            row,
+            col,
+            cell: existing
+              ? { ...existing, styleId: nextStyleId }
+              : { value: null, type: 'empty', styleId: nextStyleId },
+          });
+        }
+
+        return stack.execute(
+          createApplyStyleRangeCommand(ws.id, entries, draftWb.styles, 'Apply Borders'),
+          wb,
+        );
+      }),
+    );
+  },
+
+  clearSelection: (mode) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+          if (!ws) return wb;
+          const coords = collectTargetStyleCoords(ws, curr.selection);
+          const patches: CellPatch[] = [];
+          for (const ref of coords) {
+            const existing = ws.cells[cellKey(ref.row, ref.col)];
+            if (!existing) continue;
+            if (mode === 'all') {
+              patches.push({ row: ref.row, col: ref.col, cell: undefined });
+            } else if (mode === 'contents') {
+              if (existing.styleId || existing.comment) {
+                patches.push({
+                  row: ref.row,
+                  col: ref.col,
+                  cell: {
+                    value: null,
+                    type: 'empty',
+                    ...(existing.styleId ? { styleId: existing.styleId } : {}),
+                    ...(existing.comment ? { comment: existing.comment } : {}),
+                  },
+                });
+              } else {
+                patches.push({ row: ref.row, col: ref.col, cell: undefined });
+              }
+            } else {
+              // formats only
+              if (!existing.styleId) continue;
+              if (existing.type === 'empty' && existing.formula === undefined && !existing.comment && !existing.hyperlink) {
+                patches.push({ row: ref.row, col: ref.col, cell: undefined });
+              } else {
+                const { styleId: _sid, ...rest } = existing;
+                patches.push({ row: ref.row, col: ref.col, cell: rest });
+              }
+            }
+          }
+          if (patches.length === 0) return wb;
+          const label =
+            mode === 'all' ? 'Clear All' : mode === 'formats' ? 'Clear Formats' : 'Clear Contents';
+          return stack.execute(createSetCellsBatchCommand(ws.id, patches, label), wb);
+        },
+        mode === 'all'
+          ? 'Cleared contents and formats.'
+          : mode === 'formats'
+            ? 'Cleared cell formats.'
+            : 'Cleared cell contents.',
+      ),
+    );
+  },
+
+  mergeSelection: (center = false) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+          if (!ws) return wb;
+          const update = computeMergeRangeUpdate(ws, curr.selection);
+          if (!update) return wb;
+          const norm = normalizeRange(curr.selection);
+          const label = center ? 'Merge & Center' : 'Merge Cells';
+          stack.beginTransaction(label);
+          let nextWb = stack.execute(createSetMergesCommand(ws.id, update.merges, label), wb);
+          if (update.cellEntries.length > 0) {
+            nextWb = stack.execute(
+              createSetCellsBatchCommand(ws.id, update.cellEntries, label),
+              nextWb,
+            );
+          }
+          if (center) {
+            const nextWs = nextWb.sheets.find((s) => s.id === ws.id);
+            if (nextWs) {
+              const draftWb: SWorkbook = { ...nextWb, styles: { ...nextWb.styles } };
+              const anchor = nextWs.cells[cellKey(norm.startRow, norm.startCol)];
+              const baseStyle = anchor?.styleId ? draftWb.styles[anchor.styleId] : undefined;
+              const merged = mergeCellStyle(baseStyle, {
+                alignment: { horizontal: 'center', vertical: 'middle' },
+              });
+              const styleId = getOrCreateStyleId(draftWb, merged);
+              const anchorCell: SCell = anchor
+                ? { ...anchor, styleId }
+                : { value: null, type: 'empty', styleId };
+              nextWb = stack.execute(
+                createApplyStyleRangeCommand(
+                  ws.id,
+                  [{ row: norm.startRow, col: norm.startCol, cell: anchorCell }],
+                  draftWb.styles,
+                  label,
+                ),
+                nextWb,
+              );
+            }
+          }
+          stack.commit();
+          return nextWb;
+        },
+        center ? 'Merged and centered cells.' : 'Merged cells.',
+      ),
+    );
+  },
+
+  unmergeSelection: () => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+          if (!ws) return wb;
+          const nextMerges = computeUnmergeRangeUpdate(ws, curr.selection);
+          if (nextMerges.length === ws.merges.length) return wb;
+          return stack.execute(createSetMergesCommand(ws.id, nextMerges, 'Unmerge Cells'), wb);
+        },
+        'Unmerged cells.',
+      ),
+    );
+  },
+
+  autoSumSelection: (fnName = 'SUM') => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return;
+    const upperFn = fnName.toUpperCase();
+    const norm = normalizeRange(state.selection);
+    const isSingle = norm.startRow === norm.endRow && norm.startCol === norm.endCol;
+
+    if (isSingle) {
+      const detected = detectAutoSumRange(ws, state.activeCell);
+      if (!detected) {
+        set({ statusMessage: `No adjacent numeric cells found for ${upperFn}.` });
+        return;
+      }
+      state.setCellInput(
+        state.activeCell.row,
+        state.activeCell.col,
+        `=${upperFn}(${formatRangeA1(detected)})`,
+      );
+      set({ statusMessage: `Inserted =${upperFn}(${formatRangeA1(detected)}).` });
+      return;
+    }
+
+    const patches: CellPatch[] = [];
+    if (norm.startRow === norm.endRow) {
+      const targetCol = Math.min(ws.colCount - 1, norm.endCol + 1);
+      const existing = ws.cells[cellKey(norm.startRow, targetCol)];
+      const parsed = parseUserCellInput(`=${upperFn}(${formatRangeA1(norm)})`, existing?.styleId);
+      patches.push({ row: norm.startRow, col: targetCol, cell: parsed });
+      state.applyCellPatches(patches, `Auto${upperFn}`);
+      state.setSelection({ row: norm.startRow, col: targetCol });
+    } else {
+      const targetRow = Math.min(ws.rowCount - 1, norm.endRow + 1);
+      for (let c = norm.startCol; c <= norm.endCol; c += 1) {
+        const colRange: SRangeRef = {
+          startRow: norm.startRow,
+          startCol: c,
+          endRow: norm.endRow,
+          endCol: c,
+        };
+        const existing = ws.cells[cellKey(targetRow, c)];
+        const parsed = parseUserCellInput(`=${upperFn}(${formatRangeA1(colRange)})`, existing?.styleId);
+        patches.push({ row: targetRow, col: c, cell: parsed });
+      }
+      state.applyCellPatches(patches, `Auto${upperFn}`);
+      state.setSelection(
+        { row: targetRow, col: norm.startCol },
+        { startRow: targetRow, startCol: norm.startCol, endRow: targetRow, endCol: norm.endCol },
+      );
+    }
+  },
+
+  pasteSpecial: (mode) => {
+    const state = get();
+    const cb = state.clipboard;
+    if (!cb) {
+      set({ statusMessage: 'Clipboard is empty — copy cells first.' });
+      return;
+    }
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return;
+
+    const result = buildPastePatchesFromInternal(cb, state.selection, ws, session.workbook);
+    const label =
+      mode === 'values'
+        ? 'Paste Values'
+        : mode === 'formulas'
+          ? 'Paste Formulas'
+          : 'Paste Formats';
+    const filteredPatches: CellPatch[] = result.patches.map((p) => {
+      const dest = ws.cells[cellKey(p.row, p.col)];
+      if (mode === 'values') {
+        if (!p.cell) return p;
+        return {
+          row: p.row,
+          col: p.col,
+          cell: {
+            value: p.cell.value,
+            type: p.cell.type,
+            ...(dest?.styleId ? { styleId: dest.styleId } : {}),
+            ...(dest?.comment ? { comment: dest.comment } : {}),
+          },
+        };
+      }
+      if (mode === 'formulas') {
+        if (!p.cell) return p;
+        return {
+          row: p.row,
+          col: p.col,
+          cell: {
+            ...p.cell,
+            ...(dest?.styleId ? { styleId: dest.styleId } : {}),
+          },
+        };
+      }
+      // formats
+      const nextStyleId = p.cell?.styleId;
+      if (!dest) {
+        return {
+          row: p.row,
+          col: p.col,
+          cell: nextStyleId ? { value: null, type: 'empty', styleId: nextStyleId } : undefined,
+        };
+      }
+      const nextDest: SCell = { ...dest };
+      if (nextStyleId) nextDest.styleId = nextStyleId;
+      else delete nextDest.styleId;
+      return { row: p.row, col: p.col, cell: nextDest };
+    });
+
+    const addedStyleList = mode === 'formats' ? Object.values(result.addedStyles) : [];
+    set((curr) => ({
+      selection: result.pastedRange,
+      activeCell: { row: result.pastedRange.startRow, col: result.pastedRange.startCol },
+      ...applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          if (addedStyleList.length > 0) {
+            stack.beginTransaction(label);
+            let nextWb = wb;
+            for (const st of addedStyleList) {
+              nextWb = stack.execute(createSetStyleCommand(st, 'Add Pasted Style'), nextWb);
+            }
+            nextWb = stack.execute(createSetCellsBatchCommand(ws.id, filteredPatches, label), nextWb);
+            stack.commit();
+            return nextWb;
+          }
+          return stack.execute(createSetCellsBatchCommand(ws.id, filteredPatches, label), wb);
+        },
+        `${label} (${filteredPatches.length} cell${filteredPatches.length === 1 ? '' : 's'}).`,
+      ),
+    }));
+  },
+
+  sortSelection: (direction, options) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+          if (!ws) return wb;
+          const tableRange = detectFilterTableRange(ws, curr.activeCell, curr.selection);
+          if (!tableRange || tableRange.endRow <= tableRange.startRow) return wb;
+          const hasHeader = options?.hasHeader ?? Boolean(ws.autoFilter);
+          const sortCol = options?.col ?? curr.activeCell.col;
+          const entries = computeSortedRangeCells(
+            ws,
+            tableRange,
+            [{ col: sortCol, direction }],
+            hasHeader,
+          );
+          if (entries.length === 0) return wb;
+          return stack.execute(
+            createSetCellsBatchCommand(
+              ws.id,
+              entries,
+              direction === 'asc' ? 'Sort Ascending' : 'Sort Descending',
+            ),
+            wb,
+          );
+        },
+        direction === 'asc' ? 'Sorted A → Z.' : 'Sorted Z → A.',
+      ),
+    );
+  },
+
+  toggleAutoFilter: () => {
+    set((curr) => {
+      const session = curr.openWorkbooks.find((s) => s.id === curr.activeWorkbookId);
+      const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+      if (!session || !ws) return curr;
+      if (ws.autoFilter) {
+        const rowMetaUpdates = computeAutoFilterHiddenRows(
+          ws,
+          undefined,
+          ws.autoFilter.range,
+          session.workbook.styles,
+          session.workbook.date1904,
+        );
+        return applyStackMutation(
+          curr.openWorkbooks,
+          curr.activeWorkbookId,
+          (wb, stack) =>
+            stack.execute(
+              createSetAutoFilterCommand(ws.id, undefined, rowMetaUpdates, 'Remove Filter'),
+              wb,
+            ),
+          'Removed AutoFilter.',
+        );
+      }
+      const range = detectFilterTableRange(ws, curr.activeCell, curr.selection);
+      if (!range || range.endRow <= range.startRow) {
+        return { ...curr, statusMessage: 'Select a data table with at least 2 rows to filter.' };
+      }
+      const nextFilter = { range, columns: {} };
+      return applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) =>
+          stack.execute(createSetAutoFilterCommand(ws.id, nextFilter, [], 'Enable Filter'), wb),
+        `Enabled AutoFilter on ${formatRangeA1(range)}.`,
+      );
+    });
+  },
+
+  setAutoFilterColumn: (col, colFilter) => {
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+        if (!ws?.autoFilter) return wb;
+        const nextCols = { ...ws.autoFilter.columns };
+        if (
+          !colFilter ||
+          (colFilter.allowedValues === undefined &&
+            (!colFilter.search || colFilter.search.trim() === ''))
+        ) {
+          delete nextCols[col];
+        } else {
+          nextCols[col] = {
+            ...(colFilter.allowedValues ? { allowedValues: [...colFilter.allowedValues] } : {}),
+            ...(colFilter.search ? { search: colFilter.search } : {}),
+          };
+        }
+        const nextFilter = { range: { ...ws.autoFilter.range }, columns: nextCols };
+        const rowMetaUpdates = computeAutoFilterHiddenRows(
+          ws,
+          nextFilter,
+          ws.autoFilter.range,
+          wb.styles,
+          wb.date1904,
+        );
+        return stack.execute(
+          createSetAutoFilterCommand(ws.id, nextFilter, rowMetaUpdates, 'Filter Column'),
+          wb,
+        );
+      }),
+    );
+  },
+
+  clearAutoFilter: () => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+          if (!ws?.autoFilter) return wb;
+          const nextFilter = { range: { ...ws.autoFilter.range }, columns: {} };
+          const rowMetaUpdates = computeAutoFilterHiddenRows(
+            ws,
+            nextFilter,
+            ws.autoFilter.range,
+            wb.styles,
+            wb.date1904,
+          );
+          return stack.execute(
+            createSetAutoFilterCommand(ws.id, nextFilter, rowMetaUpdates, 'Clear Filters'),
+            wb,
+          );
+        },
+        'Cleared all column filters.',
+      ),
+    );
+  },
+
+  getAutoFilterColumnValues: (col) => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws?.autoFilter) return [];
+    return collectFilterColumnValues(
+      ws,
+      ws.autoFilter.range,
+      col,
+      session.workbook.styles,
+      session.workbook.date1904,
+    );
+  },
+
+  removeDuplicatesInSelection: (keyCols, hasHeader = true) => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return 0;
+    const range = detectFilterTableRange(ws, state.activeCell, state.selection);
+    if (!range) return 0;
+    const cols =
+      keyCols && keyCols.length > 0
+        ? keyCols
+        : Array.from(
+            { length: range.endCol - range.startCol + 1 },
+            (_, idx) => range.startCol + idx,
+          );
+    const result = computeRemoveDuplicates(ws, range, cols, hasHeader);
+    if (result.removedCount === 0) {
+      set({ statusMessage: 'No duplicate values found.' });
+      return 0;
+    }
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) =>
+          stack.execute(
+            createSetCellsBatchCommand(ws.id, result.entries, 'Remove Duplicates'),
+            wb,
+          ),
+        `Removed ${result.removedCount} duplicate row${result.removedCount === 1 ? '' : 's'}; ${result.keptCount} unique remain.`,
+      ),
+    );
+    return result.removedCount;
+  },
+
+  addConditionalFormat: (rule) => {
+    const id = nextConditionalRuleId();
+    const newRule: SConditionalFormatRule = {
+      ...rule,
+      id,
+      range: normalizeRange(rule.range),
+      style: { ...rule.style },
+    };
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+          if (!ws) return wb;
+          const nextRules = [...(ws.conditionalFormats ?? []), newRule];
+          return stack.execute(
+            createSetConditionalFormatsCommand(ws.id, nextRules, 'Add Conditional Format'),
+            wb,
+          );
+        },
+        'Added conditional formatting rule.',
+      ),
+    );
+    return id;
+  },
+
+  updateConditionalFormat: (ruleId, patch) => {
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+        if (!ws?.conditionalFormats) return wb;
+        const nextRules = ws.conditionalFormats.map((r) =>
+          r.id === ruleId
+            ? {
+                ...r,
+                ...patch,
+                range: patch.range ? normalizeRange(patch.range) : r.range,
+                style: patch.style ? { ...r.style, ...patch.style } : r.style,
+              }
+            : r,
+        );
+        return stack.execute(
+          createSetConditionalFormatsCommand(ws.id, nextRules, 'Edit Conditional Format'),
+          wb,
+        );
+      }),
+    );
+  },
+
+  deleteConditionalFormat: (ruleId) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+          if (!ws?.conditionalFormats) return wb;
+          const nextRules = ws.conditionalFormats.filter((r) => r.id !== ruleId);
+          return stack.execute(
+            createSetConditionalFormatsCommand(
+              ws.id,
+              nextRules.length > 0 ? nextRules : undefined,
+              'Delete Conditional Format',
+            ),
+            wb,
+          );
+        },
+        'Deleted conditional formatting rule.',
+      ),
+    );
+  },
+
+  clearConditionalFormats: (rangeOnly = false) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
+          if (!ws?.conditionalFormats?.length) return wb;
+          if (!rangeOnly) {
+            return stack.execute(
+              createSetConditionalFormatsCommand(ws.id, undefined, 'Clear Conditional Formats'),
+              wb,
+            );
+          }
+          const sel = normalizeRange(curr.selection);
+          const nextRules = ws.conditionalFormats.filter((r) => {
+            const rr = normalizeRange(r.range);
+            return (
+              rr.endRow < sel.startRow ||
+              rr.startRow > sel.endRow ||
+              rr.endCol < sel.startCol ||
+              rr.startCol > sel.endCol
+            );
+          });
+          return stack.execute(
+            createSetConditionalFormatsCommand(
+              ws.id,
+              nextRules.length > 0 ? nextRules : undefined,
+              'Clear Conditional Formats',
+            ),
+            wb,
+          );
+        },
+        rangeOnly
+          ? 'Cleared conditional formatting from selection.'
+          : 'Cleared all conditional formatting rules on sheet.',
+      ),
+    );
+  },
+
+  addNamedRange: (nr) => {
+    const cleanName = nr.name.trim();
+    const cleanFormula = nr.formula.trim().replace(/^=/, '');
+    if (!cleanName || !cleanFormula || !/^[A-Za-z_][A-Za-z0-9_.]*$/.test(cleanName)) {
+      return false;
+    }
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!session) return false;
+    const duplicate = session.workbook.namedRanges.some(
+      (existing) =>
+        existing.name.toLowerCase() === cleanName.toLowerCase() &&
+        existing.sheetId === nr.sheetId,
+    );
+    if (duplicate) return false;
+    const nextList = [
+      ...session.workbook.namedRanges,
+      { ...nr, name: cleanName, formula: cleanFormula },
+    ];
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => stack.execute(createSetNamedRangesCommand(nextList, 'Add Named Range'), wb),
+        `Defined name "${cleanName}".`,
+      ),
+    );
+    return true;
+  },
+
+  updateNamedRange: (originalName, next, originalSheetId) => {
+    const cleanName = next.name.trim();
+    const cleanFormula = next.formula.trim().replace(/^=/, '');
+    if (!cleanName || !cleanFormula || !/^[A-Za-z_][A-Za-z0-9_.]*$/.test(cleanName)) {
+      return false;
+    }
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!session) return false;
+    const idx = session.workbook.namedRanges.findIndex(
+      (nr) =>
+        nr.name.toLowerCase() === originalName.toLowerCase() && nr.sheetId === originalSheetId,
+    );
+    if (idx < 0) return false;
+    const nextList = session.workbook.namedRanges.map((nr, i) =>
+      i === idx ? { ...next, name: cleanName, formula: cleanFormula } : nr,
+    );
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => stack.execute(createSetNamedRangesCommand(nextList, 'Edit Named Range'), wb),
+        `Updated name "${cleanName}".`,
+      ),
+    );
+    return true;
+  },
+
+  deleteNamedRange: (name, sheetId) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const nextList = wb.namedRanges.filter(
+            (nr) => !(nr.name.toLowerCase() === name.toLowerCase() && nr.sheetId === sheetId),
+          );
+          if (nextList.length === wb.namedRanges.length) return wb;
+          return stack.execute(createSetNamedRangesCommand(nextList, 'Delete Named Range'), wb);
+        },
+        `Deleted name "${name}".`,
+      ),
+    );
+  },
+
+  setCellComment: (row, col, comment, sheetId) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          const ws = wb.sheets.find((s) => s.id === targetSheetId);
+          if (!ws) return wb;
+          const existing = ws.cells[cellKey(row, col)];
+          const trimmed = comment?.trim();
+          if (!trimmed) {
+            if (!existing?.comment) return wb;
+            const { comment: _c, ...rest } = existing;
+            const drop =
+              rest.type === 'empty' && rest.formula === undefined && !rest.styleId && !rest.hyperlink;
+            return stack.execute(
+              createSetCellCommand(targetSheetId, row, col, drop ? undefined : rest, 'Delete Note'),
+              wb,
+            );
+          }
+          const nextCell: SCell = existing
+            ? { ...existing, comment: trimmed }
+            : { value: null, type: 'empty', comment: trimmed };
+          return stack.execute(
+            createSetCellCommand(targetSheetId, row, col, nextCell, 'Set Note'),
+            wb,
+          );
+        },
+        comment?.trim() ? 'Saved cell note.' : 'Removed cell note.',
+      ),
+    );
+  },
+
+  setCellHyperlink: (row, col, hyperlink, displayText, sheetId) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          const ws = wb.sheets.find((s) => s.id === targetSheetId);
+          if (!ws) return wb;
+          const existing = ws.cells[cellKey(row, col)];
+          const trimmed = hyperlink?.trim();
+          if (!trimmed) {
+            if (!existing?.hyperlink) return wb;
+            const { hyperlink: _h, ...rest } = existing;
+            const drop =
+              rest.type === 'empty' && rest.formula === undefined && !rest.styleId && !rest.comment;
+            return stack.execute(
+              createSetCellCommand(
+                targetSheetId,
+                row,
+                col,
+                drop ? undefined : rest,
+                'Remove Hyperlink',
+              ),
+              wb,
+            );
+          }
+          const nextText = displayText?.trim();
+          const nextCell: SCell = existing
+            ? {
+                ...existing,
+                hyperlink: trimmed,
+                ...(nextText
+                  ? { value: nextText, type: 'string', formula: undefined }
+                  : existing.type === 'empty'
+                    ? { value: trimmed, type: 'string' }
+                    : {}),
+              }
+            : {
+                value: nextText || trimmed,
+                type: 'string',
+                hyperlink: trimmed,
+              };
+          return stack.execute(
+            createSetCellCommand(targetSheetId, row, col, nextCell, 'Insert Hyperlink'),
+            wb,
+          );
+        },
+        hyperlink?.trim() ? 'Saved hyperlink.' : 'Removed hyperlink.',
+      ),
+    );
+  },
+
+  hideRows: (rows, sheetId) => {
+    if (rows.length === 0) return;
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          const ws = wb.sheets.find((s) => s.id === targetSheetId);
+          if (!ws) return wb;
+          const entries = rows.map((row) => ({
+            row,
+            meta: { ...(ws.rowMeta[row] ?? {}), hidden: true },
+          }));
+          return stack.execute(createBatchRowMetaCommand(targetSheetId, entries, 'Hide Rows'), wb);
+        },
+        `Hid ${rows.length} row${rows.length === 1 ? '' : 's'}.`,
+      ),
+    );
+  },
+
+  unhideRows: (rows, sheetId) => {
+    if (rows.length === 0) return;
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          const ws = wb.sheets.find((s) => s.id === targetSheetId);
+          if (!ws) return wb;
+          const entries = rows.map((row) => {
+            const prev = ws.rowMeta[row];
+            if (!prev?.hidden) return { row, meta: prev };
+            const { hidden: _h, ...rest } = prev;
+            return { row, meta: Object.keys(rest).length > 0 ? rest : undefined };
+          });
+          return stack.execute(
+            createBatchRowMetaCommand(targetSheetId, entries, 'Unhide Rows'),
+            wb,
+          );
+        },
+        `Unhid ${rows.length} row${rows.length === 1 ? '' : 's'}.`,
+      ),
+    );
+  },
+
+  hideCols: (cols, sheetId) => {
+    if (cols.length === 0) return;
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          const ws = wb.sheets.find((s) => s.id === targetSheetId);
+          if (!ws) return wb;
+          const entries = cols.map((col) => ({
+            col,
+            meta: { ...(ws.colMeta[col] ?? {}), hidden: true },
+          }));
+          return stack.execute(
+            createBatchColMetaCommand(targetSheetId, entries, 'Hide Columns'),
+            wb,
+          );
+        },
+        `Hid ${cols.length} column${cols.length === 1 ? '' : 's'}.`,
+      ),
+    );
+  },
+
+  unhideCols: (cols, sheetId) => {
+    if (cols.length === 0) return;
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          const ws = wb.sheets.find((s) => s.id === targetSheetId);
+          if (!ws) return wb;
+          const entries = cols.map((col) => {
+            const prev = ws.colMeta[col];
+            if (!prev?.hidden) return { col, meta: prev };
+            const { hidden: _h, ...rest } = prev;
+            return { col, meta: Object.keys(rest).length > 0 ? rest : undefined };
+          });
+          return stack.execute(
+            createBatchColMetaCommand(targetSheetId, entries, 'Unhide Columns'),
+            wb,
+          );
+        },
+        `Unhid ${cols.length} column${cols.length === 1 ? '' : 's'}.`,
+      ),
+    );
+  },
+
+  updatePrintSetup: (patch, sheetId) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          const ws = wb.sheets.find((s) => s.id === targetSheetId);
+          if (!ws) return wb;
+          const nextSetup: SPrintSetup = { ...(ws.printSetup ?? {}), ...patch };
+          return stack.execute(createSetPrintSetupCommand(targetSheetId, nextSetup), wb);
+        },
+        'Updated page setup.',
+      ),
+    );
+  },
+
+  replaceInSheet: (query, replacement, options, replaceAll = false, targetCell) => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!session || !ws) return 0;
+    const entries = computeReplaceEntries(
+      ws,
+      query,
+      replacement,
+      options,
+      replaceAll ? undefined : targetCell,
+    );
+    if (entries.length === 0) {
+      set({ statusMessage: 'No matches replaced.' });
+      return 0;
+    }
+    const patches: CellPatch[] = entries.map((e) => {
+      const existing = ws.cells[cellKey(e.row, e.col)];
+      return {
+        row: e.row,
+        col: e.col,
+        cell: parseUserCellInput(e.rawInput, existing?.styleId),
+      };
+    });
+    state.applyCellPatches(patches, replaceAll ? 'Replace All' : 'Replace');
+    set({
+      statusMessage: `Replaced ${patches.length} occurrence${patches.length === 1 ? '' : 's'}.`,
+    });
+    return patches.length;
+  },
+
   setZoom: (zoom) => {
     const clamped = clampZoom(zoom);
     set((state) => ({
@@ -1077,6 +2436,12 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       showFormulaBar: true,
       showGridlines: true,
       showHeadings: true,
+      showFormulas: false,
+      sheetInspectorTab: 'format',
+      formatPainterStyle: null,
+      formulaAudit: null,
+      showFindReplace: false,
+      findReplaceMode: 'find',
       zoom: 1,
       statusMessage: null,
       activeCell: DEFAULT_CELL_REF,

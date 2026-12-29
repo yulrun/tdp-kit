@@ -11,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { ArrowDownZA, ArrowUpAZ, ChevronDown, Filter, X } from 'lucide-react';
 import {
   cellKey,
   colToLetter,
@@ -19,6 +20,7 @@ import {
   normalizeRange,
 } from '@/core/sheets/cellAddress';
 import type { SheetClipboardPayload } from '@/core/sheets/clipboard';
+import { evaluateWorksheetConditionalFormatting } from '@/core/sheets/conditionalFormatting';
 import {
   computeAutoFillDownTarget,
   computeJumpTarget,
@@ -48,8 +50,11 @@ import {
   ROW_HEADER_WIDTH_PX,
 } from '@/core/sheets/gridGeometry';
 import { formatCellValueWithStyle } from '@/core/sheets/numberFormat';
+import { BLANK_FILTER_TOKEN } from '@/core/sheets/sortFilter';
 import { DEFAULT_CELL_STYLE, getWorksheetUsedBounds } from '@/core/sheets/workbookFactory';
+import type { FormulaAuditState } from '@/store/useSheetStore';
 import type {
+  SAutoFilterColumn,
   SBorderStyle,
   SCellBorderSide,
   SCellRef,
@@ -74,6 +79,9 @@ export interface SheetGridProps {
   clipboard: SheetClipboardPayload | null;
   showGridlines: boolean;
   showHeadings: boolean;
+  showFormulas?: boolean;
+  formatPainterActive?: boolean;
+  formulaAudit?: FormulaAuditState | null;
   zoom: number;
   isEditing: boolean;
   editSource: 'cell' | 'bar';
@@ -98,11 +106,29 @@ export interface SheetGridProps {
   onAutoFitRows: (rows: number[]) => void;
   onUndo: () => void;
   onRedo: () => void;
+  onApplyFormatPainter?: (targetRange?: SRangeRef) => void;
+  onCancelFormatPainter?: () => void;
+  onCellContextMenu?: (e: ReactMouseEvent, row: number, col: number) => void;
+  onRowHeaderContextMenu?: (e: ReactMouseEvent, row: number) => void;
+  onColHeaderContextMenu?: (e: ReactMouseEvent, col: number) => void;
+  onToggleBold?: () => void;
+  onToggleItalic?: () => void;
+  onToggleUnderline?: () => void;
+  onOpenFindReplace?: (mode: 'find' | 'replace') => void;
+  onAutoSum?: () => void;
+  onToggleShowFormulas?: () => void;
+  onSortAutoFilter?: (col: number, direction: 'asc' | 'desc') => void;
+  onSetAutoFilterColumn?: (col: number, colFilter: SAutoFilterColumn | undefined) => void;
+  onGetAutoFilterColumnValues?: (col: number) => string[];
   scrollHandleRef?: React.MutableRefObject<SheetGridScrollHandle | null>;
 }
 
 const ROW_OVERSCAN = 6;
 const COL_OVERSCAN = 4;
+
+function isSafeHyperlinkUrl(raw: string): boolean {
+  return /^(https?:\/\/|mailto:)/i.test(raw.trim());
+}
 
 function mapBorderCss(side?: SCellBorderSide): string | undefined {
   if (!side) return undefined;
@@ -178,6 +204,9 @@ export function SheetGrid({
   clipboard,
   showGridlines,
   showHeadings,
+  showFormulas = false,
+  formatPainterActive = false,
+  formulaAudit = null,
   zoom,
   isEditing,
   editSource,
@@ -202,6 +231,20 @@ export function SheetGrid({
   onAutoFitRows,
   onUndo,
   onRedo,
+  onApplyFormatPainter,
+  onCancelFormatPainter,
+  onCellContextMenu,
+  onRowHeaderContextMenu,
+  onColHeaderContextMenu,
+  onToggleBold,
+  onToggleItalic,
+  onToggleUnderline,
+  onOpenFindReplace,
+  onAutoSum,
+  onToggleShowFormulas,
+  onSortAutoFilter,
+  onSetAutoFilterColumn,
+  onGetAutoFilterColumnValues,
   scrollHandleRef,
 }: SheetGridProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -218,6 +261,38 @@ export function SheetGrid({
   const [fillPreview, setFillPreview] = useState<SRangeRef | null>(null);
   const [cellAcIdx, setCellAcIdx] = useState(0);
   const [cellAcDismissedFor, setCellAcDismissedFor] = useState<string | null>(null);
+  const [filterPopover, setFilterPopover] = useState<{
+    col: number;
+    left: number;
+    top: number;
+    search: string;
+    selected: Set<string>;
+    values: string[];
+  } | null>(null);
+  const filterPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  // Close AutoFilter popover on outside click or Escape
+  useEffect(() => {
+    if (!filterPopover) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (filterPopoverRef.current && !filterPopoverRef.current.contains(e.target as Node)) {
+        setFilterPopover(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFilterPopover(null);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [filterPopover]);
+
+  useEffect(() => {
+    setFilterPopover(null);
+  }, [workbookId, worksheet.id]);
 
   // Pointer drag state held in refs for smooth updates without stale closures
   const selectingRef = useRef<{
@@ -226,6 +301,41 @@ export function SheetGrid({
     anchorCol: number;
   } | null>(null);
   const fillDragRef = useRef<{ source: SRangeRef } | null>(null);
+  const formatPainterActiveRef = useRef(formatPainterActive);
+  formatPainterActiveRef.current = formatPainterActive;
+  const applyFormatPainterRef = useRef(onApplyFormatPainter);
+  applyFormatPainterRef.current = onApplyFormatPainter;
+
+  const conditionalEffects = useMemo(
+    () => evaluateWorksheetConditionalFormatting(worksheet, workbook),
+    [worksheet, workbook],
+  );
+
+  const auditHighlightMap = useMemo(() => {
+    const map = new Map<string, 'precedent' | 'dependent'>();
+    if (!formulaAudit) return map;
+    for (const p of formulaAudit.precedents) {
+      if (p.sheetId === worksheet.id) {
+        const range = p.range ?? { startRow: p.row, startCol: p.col, endRow: p.row, endCol: p.col };
+        for (let r = range.startRow; r <= range.endRow; r += 1) {
+          for (let c = range.startCol; c <= range.endCol; c += 1) {
+            map.set(cellKey(r, c), 'precedent');
+          }
+        }
+      }
+    }
+    for (const d of formulaAudit.dependents) {
+      if (d.sheetId === worksheet.id) {
+        const range = d.range ?? { startRow: d.row, startCol: d.col, endRow: d.row, endCol: d.col };
+        for (let r = range.startRow; r <= range.endRow; r += 1) {
+          for (let c = range.startCol; c <= range.endCol; c += 1) {
+            map.set(cellKey(r, c), 'dependent');
+          }
+        }
+      }
+    }
+    return map;
+  }, [formulaAudit, worksheet.id]);
 
   const { rowCount, colCount } = useMemo(
     () => computeVirtualDimensions(worksheet),
@@ -640,8 +750,13 @@ export function SheetGrid({
       }
       if (selectingRef.current) {
         const wasFormula = selectingRef.current.mode === 'formulaRef';
+        const wasCells = selectingRef.current.mode === 'cells';
         selectingRef.current = null;
-        if (wasFormula) onFinalizeFormulaRefDrag();
+        if (wasFormula) {
+          onFinalizeFormulaRefDrag();
+        } else if (wasCells && formatPainterActiveRef.current) {
+          applyFormatPainterRef.current?.();
+        }
       }
     };
 
@@ -837,6 +952,16 @@ export function SheetGrid({
     if (e.button !== 0) return;
     const origin = resolveCellToMergeOrigin(rowIdx, colIdx, mergeLookup);
 
+    // Ctrl/Cmd+Click opens hyperlink safely
+    if ((e.ctrlKey || e.metaKey) && !isEditing) {
+      const targetCell = worksheet.cells[cellKey(origin.row, origin.col)];
+      if (targetCell?.hyperlink && isSafeHyperlinkUrl(targetCell.hyperlink)) {
+        e.preventDefault();
+        window.open(targetCell.hyperlink.trim(), '_blank', 'noopener,noreferrer');
+        return;
+      }
+    }
+
     // Click-to-insert formula reference mode
     if (isEditing && draft.startsWith('=') && canInsertCellRefAtCursor(draft, caretPos)) {
       e.preventDefault();
@@ -961,6 +1086,41 @@ export function SheetGrid({
       onRedo();
       return;
     }
+    if (mod && !e.shiftKey && lower === 'b' && onToggleBold) {
+      e.preventDefault();
+      onToggleBold();
+      return;
+    }
+    if (mod && !e.shiftKey && lower === 'i' && onToggleItalic) {
+      e.preventDefault();
+      onToggleItalic();
+      return;
+    }
+    if (mod && !e.shiftKey && lower === 'u' && onToggleUnderline) {
+      e.preventDefault();
+      onToggleUnderline();
+      return;
+    }
+    if (mod && !e.shiftKey && lower === 'f' && onOpenFindReplace) {
+      e.preventDefault();
+      onOpenFindReplace('find');
+      return;
+    }
+    if (mod && !e.shiftKey && lower === 'h' && onOpenFindReplace) {
+      e.preventDefault();
+      onOpenFindReplace('replace');
+      return;
+    }
+    if (e.altKey && !mod && key === '=' && onAutoSum) {
+      e.preventDefault();
+      onAutoSum();
+      return;
+    }
+    if (mod && key === '`' && onToggleShowFormulas) {
+      e.preventDefault();
+      onToggleShowFormulas();
+      return;
+    }
     if (mod && !e.shiftKey && lower === 'c') {
       e.preventDefault();
       writeSystemClipboard(onCopy(false));
@@ -1013,6 +1173,9 @@ export function SheetGrid({
       if (isEditing) {
         e.preventDefault();
         onCancelEdit();
+      } else if (formatPainterActive && onCancelFormatPainter) {
+        e.preventDefault();
+        onCancelFormatPainter();
       } else if (clipboard) {
         e.preventDefault();
         onClearClipboard();
@@ -1146,17 +1309,39 @@ export function SheetGrid({
     const style = cell?.styleId
       ? workbook.styles[cell.styleId] ?? DEFAULT_CELL_STYLE
       : undefined;
+    const cf = conditionalEffects.get(key);
+    const auditKind = auditHighlightMap.get(key);
+    const isShowingFormula = showFormulas && cell?.formula !== undefined;
     const formatted = formatCellValueWithStyle(cell, workbook.styles, {
       date1904: workbook.date1904,
     });
     const inlineStyle = buildCellStyleCss(style, zoom);
 
-    if (!inlineStyle.textAlign) {
+    if (cf?.fillColor) inlineStyle.backgroundColor = cf.fillColor;
+    if (cf?.textColor) inlineStyle.color = cf.textColor;
+    if (cf?.bold) inlineStyle.fontWeight = 700;
+    if (cf?.italic) inlineStyle.fontStyle = 'italic';
+
+    if (isShowingFormula) {
+      inlineStyle.textAlign = 'left';
+      inlineStyle.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+    } else if (!inlineStyle.textAlign) {
       if (cell?.type === 'number') inlineStyle.textAlign = 'right';
       else if (cell?.type === 'boolean' || cell?.type === 'error') inlineStyle.textAlign = 'center';
     }
-    if (formatted.color) inlineStyle.color = formatted.color;
-    if (cell?.type === 'error') inlineStyle.color = '#A4262C';
+    if (!isShowingFormula && formatted.color && !cf?.textColor) {
+      inlineStyle.color = formatted.color;
+    }
+    if (cell?.type === 'error' && !isShowingFormula) {
+      inlineStyle.color = '#A4262C';
+    }
+    if (cell?.hyperlink && !isShowingFormula) {
+      inlineStyle.color = inlineStyle.color ?? '#0563C1';
+      if (!cf?.textColor && !style?.font?.color) inlineStyle.color = '#0563C1';
+      inlineStyle.textDecoration = inlineStyle.textDecoration
+        ? `${inlineStyle.textDecoration} underline`
+        : 'underline';
+    }
 
     const justifyContent =
       inlineStyle.textAlign === 'right'
@@ -1165,14 +1350,47 @@ export function SheetGrid({
           ? 'center'
           : 'flex-start';
 
-    const tooltip = cell?.formula
-      ? `${formatA1(rowIdx, colIdx)}: =${cell.formula}`
-      : cell?.spilledFrom
-        ? `${formatA1(rowIdx, colIdx)} (spilled from ${cell.spilledFrom})`
-        : cell?.comment;
+    const tooltipParts: string[] = [];
+    if (cell?.comment) tooltipParts.push(cell.comment);
+    if (cell?.hyperlink) tooltipParts.push(`${cell.hyperlink} (Ctrl/Cmd+Click to open)`);
+    if (tooltipParts.length === 0) {
+      if (cell?.formula) tooltipParts.push(`${formatA1(rowIdx, colIdx)}: =${cell.formula}`);
+      else if (cell?.spilledFrom) {
+        tooltipParts.push(`${formatA1(rowIdx, colIdx)} (spilled from ${cell.spilledFrom})`);
+      }
+    }
+    const tooltip = tooltipParts.length > 0 ? tooltipParts.join('\n') : undefined;
 
     const isSelected = isCellInRange(rowIdx, colIdx, normSelection);
     const isActive = activeCell.row === rowIdx && activeCell.col === colIdx;
+
+    const autoFilter = worksheet.autoFilter;
+    const isFilterHeader =
+      Boolean(autoFilter) &&
+      rowIdx === autoFilter!.range.startRow &&
+      colIdx >= autoFilter!.range.startCol &&
+      colIdx <= autoFilter!.range.endCol;
+    const activeColFilter = isFilterHeader ? autoFilter?.columns[colIdx] : undefined;
+    const hasActiveColFilter = Boolean(activeColFilter?.allowedValues);
+
+    const displayText = isShowingFormula ? `=${cell.formula}` : formatted.text;
+    const auditBoxShadow =
+      auditKind === 'precedent'
+        ? 'inset 0 0 0 2px #2B579A'
+        : auditKind === 'dependent'
+          ? 'inset 0 0 0 2px #7030A0'
+          : undefined;
+    const bgColor =
+      inlineStyle.backgroundColor ??
+      (auditKind === 'precedent'
+        ? '#EBF2FA'
+        : auditKind === 'dependent'
+          ? '#F3EBF8'
+          : isSelected && !isActive
+            ? '#EEF6F1'
+            : cell?.spilledFrom
+              ? '#F8FCFA'
+              : '#FFFFFF');
 
     return (
       <div
@@ -1182,11 +1400,19 @@ export function SheetGrid({
         title={tooltip}
         onMouseDown={(e) => handleCellMouseDown(e, rowIdx, colIdx)}
         onDoubleClick={() => handleCellDoubleClick(rowIdx, colIdx)}
+        onContextMenu={(e) => {
+          if (!onCellContextMenu) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const origin = resolveCellToMergeOrigin(rowIdx, colIdx, mergeLookup);
+          if (!isCellInRange(origin.row, origin.col, normSelection)) {
+            onSelect(origin);
+          }
+          onCellContextMenu(e, origin.row, origin.col);
+        }}
         className={`absolute flex overflow-hidden px-1.5 text-[11px] leading-tight text-[#323130] ${
           showGridlines ? 'border-r border-b border-[#E1DFDD]' : ''
-        } ${
-          cell?.spilledFrom && !inlineStyle.backgroundColor ? 'bg-[#F8FCFA]' : !inlineStyle.backgroundColor ? 'bg-white' : ''
-        }`}
+        } ${cell?.hyperlink ? 'cursor-pointer' : ''}`}
         style={{
           top: topPx,
           left: leftPx,
@@ -1196,18 +1422,80 @@ export function SheetGrid({
           justifyContent,
           fontSize: inlineStyle.fontSize ?? `${Math.round(11 * zoom)}px`,
           ...inlineStyle,
-          backgroundColor:
-            inlineStyle.backgroundColor ??
-            (isSelected && !isActive ? '#EEF6F1' : cell?.spilledFrom ? '#F8FCFA' : '#FFFFFF'),
+          backgroundColor: bgColor,
+          boxShadow: auditBoxShadow,
         }}
       >
+        {cf?.dataBarPercent !== undefined && cf.dataBarPercent > 0 && (
+          <div
+            data-testid="sheet-databar"
+            className="pointer-events-none absolute top-[2px] bottom-[2px] left-[2px] rounded-[1px]"
+            style={{
+              width: `calc(${Math.max(2, Math.min(100, cf.dataBarPercent))}% - 4px)`,
+              backgroundColor: cf.dataBarColor ?? '#638EC6',
+              opacity: 0.35,
+            }}
+          />
+        )}
         <span
-          className={`w-full ${
-            style?.alignment?.wrapText ? 'whitespace-pre-wrap break-words' : 'truncate whitespace-nowrap'
+          className={`relative z-[1] w-full ${isFilterHeader ? 'pr-4' : ''} ${
+            style?.alignment?.wrapText && !isShowingFormula
+              ? 'whitespace-pre-wrap break-words'
+              : 'truncate whitespace-nowrap'
           }`}
         >
-          {formatted.text}
+          {displayText}
         </span>
+        {cell?.comment && (
+          <span
+            data-testid="sheet-comment-marker"
+            aria-label="Cell has note"
+            className="pointer-events-none absolute top-0 right-0 z-[2]"
+            style={{
+              width: 0,
+              height: 0,
+              borderTop: '6px solid #D13438',
+              borderLeft: '6px solid transparent',
+            }}
+          />
+        )}
+        {isFilterHeader && (
+          <button
+            type="button"
+            data-testid={`sheet-filter-btn-${colIdx}`}
+            title={hasActiveColFilter ? 'Filter active — click to edit' : 'Filter column'}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              const values = onGetAutoFilterColumnValues?.(colIdx) ?? [];
+              const existing = autoFilter?.columns[colIdx]?.allowedValues;
+              const selected = new Set<string>(existing ?? values);
+              setFilterPopover({
+                col: colIdx,
+                left: Math.max(8, Math.min(rect.left - 180, window.innerWidth - 230)),
+                top: Math.min(rect.bottom + 2, window.innerHeight - 310),
+                search: '',
+                selected,
+                values,
+              });
+            }}
+            className={`absolute top-1/2 right-0.5 z-[3] flex h-[15px] w-[15px] -translate-y-1/2 items-center justify-center rounded-[2px] border transition-colors ${
+              hasActiveColFilter
+                ? 'border-[#217346] bg-[#217346] text-white'
+                : 'border-[#C8C6C4] bg-[#F3F2F1] text-[#323130] hover:border-[#217346] hover:bg-[#E7F2EB]'
+            }`}
+          >
+            {hasActiveColFilter ? (
+              <Filter className="h-2.5 w-2.5" />
+            ) : (
+              <ChevronDown className="h-3 w-3" />
+            )}
+          </button>
+        )}
       </div>
     );
   };
@@ -1501,6 +1789,23 @@ export function SheetGrid({
         key={`ch-${colIdx}`}
         data-col-header={colIdx}
         onMouseDown={(e) => handleColHeaderMouseDown(e, colIdx)}
+        onContextMenu={(e) => {
+          if (!onColHeaderContextMenu) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const isColInFullSel =
+            normSelection.startRow === 0 &&
+            normSelection.endRow >= rowCount - 1 &&
+            colIdx >= normSelection.startCol &&
+            colIdx <= normSelection.endCol;
+          if (!isColInFullSel) {
+            onSelect(
+              { row: 0, col: colIdx },
+              { startRow: 0, startCol: colIdx, endRow: rowCount - 1, endCol: colIdx },
+            );
+          }
+          onColHeaderContextMenu(e, colIdx);
+        }}
         className={`pointer-events-auto absolute top-0 flex items-center justify-center border-r border-b border-[#C8C6C4] text-[11px] font-medium ${
           isHighlighted
             ? 'bg-[#D7ECE0] font-semibold text-[#185A36]'
@@ -1545,6 +1850,23 @@ export function SheetGrid({
         key={`rh-${rowIdx}`}
         data-row-header={rowIdx}
         onMouseDown={(e) => handleRowHeaderMouseDown(e, rowIdx)}
+        onContextMenu={(e) => {
+          if (!onRowHeaderContextMenu) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const isRowInFullSel =
+            normSelection.startCol === 0 &&
+            normSelection.endCol >= colCount - 1 &&
+            rowIdx >= normSelection.startRow &&
+            rowIdx <= normSelection.endRow;
+          if (!isRowInFullSel) {
+            onSelect(
+              { row: rowIdx, col: 0 },
+              { startRow: rowIdx, startCol: 0, endRow: rowIdx, endCol: colCount - 1 },
+            );
+          }
+          onRowHeaderContextMenu(e, rowIdx);
+        }}
         className={`pointer-events-auto absolute left-0 flex items-center justify-center border-r border-b border-[#C8C6C4] text-[11px] font-medium tabular-nums ${
           isHighlighted
             ? 'bg-[#D7ECE0] font-semibold text-[#185A36]'
@@ -1636,7 +1958,9 @@ export function SheetGrid({
         onScroll={handleScroll}
         onKeyDown={handleGridKeyDown}
         onPaste={handlePasteEvent}
-        className="relative flex-1 overflow-auto bg-white outline-none select-none"
+        className={`relative flex-1 overflow-auto bg-white outline-none select-none ${
+          formatPainterActive ? 'cursor-crosshair' : ''
+        }`}
       >
         <div style={{ position: 'relative', width: totalW, height: totalH }}>
           {/* MAIN SCROLLABLE QUADRANT */}
@@ -1792,7 +2116,7 @@ export function SheetGrid({
 
           {/* LEFT STICKY BAND (Row headers + frozen cols for scrollable rows) */}
           <div
-            className="pointer-events-auto"
+            className="pointer-events-auto bg-[#F3F2F1]"
             style={{
               position: 'sticky',
               left: 0,
@@ -1867,6 +2191,163 @@ export function SheetGrid({
           </div>
         </div>
       )}
+
+      {/* Portaled AutoFilter Column Popover */}
+      {filterPopover &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          (() => {
+            const q = filterPopover.search.trim().toLowerCase();
+            const filteredValues = q
+              ? filterPopover.values.filter((v) =>
+                  (v === BLANK_FILTER_TOKEN ? '(blanks)' : v).toLowerCase().includes(q),
+                )
+              : filterPopover.values;
+            const allSelected =
+              filterPopover.values.length > 0 &&
+              filterPopover.values.every((v) => filterPopover.selected.has(v));
+            return (
+              <div
+                ref={filterPopoverRef}
+                data-testid="sheet-autofilter-popover"
+                className="fixed z-[9999] w-[220px] rounded border border-[#C8C6C4] bg-white p-2 text-[11px] text-[#201F1E] shadow-[0_8px_24px_rgba(0,0,0,0.16)]"
+                style={{ left: filterPopover.left, top: filterPopover.top }}
+              >
+                <div className="mb-1.5 flex items-center justify-between border-b border-[#EDEBE9] pb-1">
+                  <span className="font-semibold text-[#185A36]">
+                    Filter Column {colToLetter(filterPopover.col)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFilterPopover(null)}
+                    className="rounded p-0.5 text-[#605E5C] hover:bg-[#E1DFDD]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                <div className="mb-1.5 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSortAutoFilter?.(filterPopover.col, 'asc');
+                      setFilterPopover(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-[#E7F2EB]"
+                  >
+                    <ArrowUpAZ className="h-3.5 w-3.5 text-[#217346]" />
+                    Sort A to Z
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSortAutoFilter?.(filterPopover.col, 'desc');
+                      setFilterPopover(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-[#E7F2EB]"
+                  >
+                    <ArrowDownZA className="h-3.5 w-3.5 text-[#217346]" />
+                    Sort Z to A
+                  </button>
+                </div>
+                <div className="my-1 border-t border-[#EDEBE9]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSetAutoFilterColumn?.(filterPopover.col, undefined);
+                    setFilterPopover(null);
+                  }}
+                  className="mb-1.5 w-full rounded px-1.5 py-1 text-left text-[10.5px] text-[#217346] hover:bg-[#E7F2EB]"
+                >
+                  Clear Filter from {colToLetter(filterPopover.col)}
+                </button>
+                <input
+                  type="text"
+                  value={filterPopover.search}
+                  onChange={(e) =>
+                    setFilterPopover((prev) => (prev ? { ...prev, search: e.target.value } : null))
+                  }
+                  placeholder="Search values..."
+                  className="mb-1.5 w-full rounded border border-[#C8C6C4] px-2 py-1 text-[11px] focus:border-[#217346] focus:outline-none"
+                />
+                <div className="max-h-[140px] overflow-y-auto rounded border border-[#EDEBE9] p-1">
+                  <label className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 font-medium hover:bg-[#F3F2F1]">
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setFilterPopover((prev) => {
+                          if (!prev) return null;
+                          const next = checked ? new Set(prev.values) : new Set<string>();
+                          return { ...prev, selected: next };
+                        });
+                      }}
+                      className="accent-[#217346]"
+                    />
+                    <span>(Select All)</span>
+                  </label>
+                  {filteredValues.map((token) => (
+                    <label
+                      key={token || '__empty__'}
+                      className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 hover:bg-[#F3F2F1]"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={filterPopover.selected.has(token)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setFilterPopover((prev) => {
+                            if (!prev) return null;
+                            const next = new Set(prev.selected);
+                            if (checked) next.add(token);
+                            else next.delete(token);
+                            return { ...prev, selected: next };
+                          });
+                        }}
+                        className="accent-[#217346]"
+                      />
+                      <span className="truncate">
+                        {token === BLANK_FILTER_TOKEN ? '(Blanks)' : token}
+                      </span>
+                    </label>
+                  ))}
+                  {filteredValues.length === 0 && (
+                    <div className="px-1 py-1 text-[10px] text-[#8A8886]">No matching values</div>
+                  )}
+                </div>
+                <div className="mt-2 flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setFilterPopover(null)}
+                    className="rounded border border-[#C8C6C4] px-2 py-0.5 hover:bg-[#F3F2F1]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const all =
+                        filterPopover.values.length > 0 &&
+                        filterPopover.values.every((v) => filterPopover.selected.has(v));
+                      if (all) {
+                        onSetAutoFilterColumn?.(filterPopover.col, undefined);
+                      } else {
+                        onSetAutoFilterColumn?.(filterPopover.col, {
+                          allowedValues: Array.from(filterPopover.selected),
+                        });
+                      }
+                      setFilterPopover(null);
+                    }}
+                    className="rounded bg-[#217346] px-2.5 py-0.5 font-medium text-white hover:bg-[#185A36]"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+            );
+          })(),
+          document.body,
+        )}
     </div>
   );
 }

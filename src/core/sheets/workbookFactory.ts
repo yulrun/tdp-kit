@@ -72,6 +72,27 @@ export function createEmptyWorksheet(
     defaultColWidth: options?.defaultColWidth,
     defaultRowHeight: options?.defaultRowHeight,
     printSetup: options?.printSetup ? { ...options.printSetup } : undefined,
+    conditionalFormats: options?.conditionalFormats
+      ? options.conditionalFormats.map((r) => ({
+          ...r,
+          range: { ...r.range },
+          style: { ...r.style },
+        }))
+      : undefined,
+    autoFilter: options?.autoFilter
+      ? {
+          range: { ...options.autoFilter.range },
+          columns: Object.fromEntries(
+            Object.entries(options.autoFilter.columns).map(([k, v]) => [
+              Number(k),
+              {
+                ...v,
+                allowedValues: v.allowedValues ? [...v.allowedValues] : undefined,
+              },
+            ]),
+          ),
+        }
+      : undefined,
     xmlPath: options?.xmlPath,
     sheetId: options?.sheetId ?? sheetId,
     rId: options?.rId,
@@ -149,6 +170,27 @@ export function cloneWorksheet(ws: SWorksheet): SWorksheet {
     colMeta,
     rowMeta,
     printSetup: ws.printSetup ? { ...ws.printSetup } : undefined,
+    conditionalFormats: ws.conditionalFormats
+      ? ws.conditionalFormats.map((r) => ({
+          ...r,
+          range: { ...r.range },
+          style: { ...r.style },
+        }))
+      : undefined,
+    autoFilter: ws.autoFilter
+      ? {
+          range: { ...ws.autoFilter.range },
+          columns: Object.fromEntries(
+            Object.entries(ws.autoFilter.columns).map(([k, v]) => [
+              Number(k),
+              {
+                ...v,
+                allowedValues: v.allowedValues ? [...v.allowedValues] : undefined,
+              },
+            ]),
+          ),
+        }
+      : undefined,
   };
 }
 

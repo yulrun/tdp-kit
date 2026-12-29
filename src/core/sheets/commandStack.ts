@@ -4,10 +4,14 @@
  */
 
 import type {
+  SAutoFilterState,
   SCell,
   SCellStyle,
   SColMeta,
+  SConditionalFormatRule,
   SMergedRange,
+  SNamedRange,
+  SPrintSetup,
   SRowMeta,
   SWorkbook,
   SWorksheet,
@@ -1207,6 +1211,254 @@ export function createDeleteColsCommand(
       if (!prevSnap) return wb;
       const snap = prevSnap;
       return updateWorksheet(wb, sheetId, (curr) => restoreStructuralSnapshot(curr, snap));
+    },
+  };
+}
+
+export function createApplyStyleRangeCommand(
+  sheetId: string,
+  cellEntries: ReadonlyArray<{ row: number; col: number; cell: SCell | undefined }>,
+  nextStyles: Record<string, SCellStyle>,
+  label = 'Format Cells',
+): SheetCommand<SWorkbook> {
+  let prevEntries: Array<{ key: string; cell: SCell | undefined }> | null = null;
+  let prevStyles: Record<string, SCellStyle> | null = null;
+  const nextSnap = cellEntries.map((e) => ({
+    key: cellKey(e.row, e.col),
+    cell: e.cell ? { ...e.cell } : undefined,
+  }));
+  const nextStylesSnap: Record<string, SCellStyle> = {};
+  for (const [id, st] of Object.entries(nextStyles)) {
+    nextStylesSnap[id] = cloneCellStyle(st);
+  }
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (prevEntries === null) {
+        prevEntries = nextSnap.map((e) => ({
+          key: e.key,
+          cell: ws.cells[e.key] ? { ...ws.cells[e.key] } : undefined,
+        }));
+        prevStyles = {};
+        for (const [id, st] of Object.entries(wb.styles)) {
+          prevStyles[id] = cloneCellStyle(st);
+        }
+      }
+      const stylesCopy: Record<string, SCellStyle> = {};
+      for (const [id, st] of Object.entries(nextStylesSnap)) {
+        stylesCopy[id] = cloneCellStyle(st);
+      }
+      const updated = updateWorksheet(wb, sheetId, (curr) => {
+        const nextCells = { ...curr.cells };
+        for (const e of nextSnap) {
+          if (e.cell) nextCells[e.key] = { ...e.cell };
+          else delete nextCells[e.key];
+        }
+        return { ...curr, cells: nextCells };
+      });
+      return { ...updated, styles: stylesCopy };
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!prevEntries || !prevStyles) return wb;
+      const entriesSnap = prevEntries;
+      const stylesCopy: Record<string, SCellStyle> = {};
+      for (const [id, st] of Object.entries(prevStyles)) {
+        stylesCopy[id] = cloneCellStyle(st);
+      }
+      const updated = updateWorksheet(wb, sheetId, (curr) => {
+        const nextCells = { ...curr.cells };
+        for (const e of entriesSnap) {
+          if (e.cell) nextCells[e.key] = { ...e.cell };
+          else delete nextCells[e.key];
+        }
+        return { ...curr, cells: nextCells };
+      });
+      return { ...updated, styles: stylesCopy };
+    },
+  };
+}
+
+function cloneConditionalRules(
+  rules: readonly SConditionalFormatRule[] | undefined,
+): SConditionalFormatRule[] | undefined {
+  if (!rules) return undefined;
+  return rules.map((r) => ({ ...r, range: { ...r.range }, style: { ...r.style } }));
+}
+
+export function createSetConditionalFormatsCommand(
+  sheetId: string,
+  nextRules: readonly SConditionalFormatRule[] | undefined,
+  label = 'Conditional Formatting',
+): SheetCommand<SWorkbook> {
+  let prevRules: SConditionalFormatRule[] | undefined;
+  let captured = false;
+  const nextSnap = cloneConditionalRules(nextRules);
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (!captured) {
+        prevRules = cloneConditionalRules(ws.conditionalFormats);
+        captured = true;
+      }
+      return updateWorksheet(wb, sheetId, (curr) => ({
+        ...curr,
+        conditionalFormats: cloneConditionalRules(nextSnap),
+      }));
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!captured) return wb;
+      return updateWorksheet(wb, sheetId, (curr) => ({
+        ...curr,
+        conditionalFormats: cloneConditionalRules(prevRules),
+      }));
+    },
+  };
+}
+
+function cloneAutoFilter(filter: SAutoFilterState | undefined): SAutoFilterState | undefined {
+  if (!filter) return undefined;
+  return {
+    range: { ...filter.range },
+    columns: Object.fromEntries(
+      Object.entries(filter.columns).map(([k, v]) => [
+        Number(k),
+        {
+          ...v,
+          allowedValues: v.allowedValues ? [...v.allowedValues] : undefined,
+        },
+      ]),
+    ),
+  };
+}
+
+export function createSetAutoFilterCommand(
+  sheetId: string,
+  nextFilter: SAutoFilterState | undefined,
+  rowMetaEntries: ReadonlyArray<{ row: number; meta: SRowMeta | undefined }>,
+  label = 'AutoFilter',
+): SheetCommand<SWorkbook> {
+  let prevFilter: SAutoFilterState | undefined;
+  let prevRows: Array<{ row: number; meta: SRowMeta | undefined }> | null = null;
+  const nextFilterSnap = cloneAutoFilter(nextFilter);
+  const nextRowsSnap = rowMetaEntries.map((e) => ({
+    row: e.row,
+    meta: e.meta ? { ...e.meta } : undefined,
+  }));
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (prevRows === null) {
+        prevFilter = cloneAutoFilter(ws.autoFilter);
+        prevRows = nextRowsSnap.map((e) => ({
+          row: e.row,
+          meta: ws.rowMeta[e.row] ? { ...ws.rowMeta[e.row] } : undefined,
+        }));
+      }
+      return updateWorksheet(wb, sheetId, (curr) => {
+        const rowMeta = { ...curr.rowMeta };
+        for (const e of nextRowsSnap) {
+          if (e.meta) rowMeta[e.row] = { ...e.meta };
+          else delete rowMeta[e.row];
+        }
+        return {
+          ...curr,
+          autoFilter: cloneAutoFilter(nextFilterSnap),
+          rowMeta,
+        };
+      });
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!prevRows) return wb;
+      const rowsSnap = prevRows;
+      return updateWorksheet(wb, sheetId, (curr) => {
+        const rowMeta = { ...curr.rowMeta };
+        for (const e of rowsSnap) {
+          if (e.meta) rowMeta[e.row] = { ...e.meta };
+          else delete rowMeta[e.row];
+        }
+        return {
+          ...curr,
+          autoFilter: cloneAutoFilter(prevFilter),
+          rowMeta,
+        };
+      });
+    },
+  };
+}
+
+export function createSetNamedRangesCommand(
+  nextNamedRanges: readonly SNamedRange[],
+  label = 'Update Named Ranges',
+): SheetCommand<SWorkbook> {
+  let prev: SNamedRange[] | null = null;
+  const nextSnap = nextNamedRanges.map((nr) => ({ ...nr }));
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      if (prev === null) {
+        prev = wb.namedRanges.map((nr) => ({ ...nr }));
+      }
+      return {
+        ...wb,
+        namedRanges: nextSnap.map((nr) => ({ ...nr })),
+        metadata: { ...wb.metadata, modifiedAt: new Date().toISOString() },
+      };
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!prev) return wb;
+      return {
+        ...wb,
+        namedRanges: prev.map((nr) => ({ ...nr })),
+        metadata: { ...wb.metadata, modifiedAt: new Date().toISOString() },
+      };
+    },
+  };
+}
+
+export function createSetPrintSetupCommand(
+  sheetId: string,
+  nextPrintSetup: SPrintSetup | undefined,
+  label = 'Page Setup',
+): SheetCommand<SWorkbook> {
+  let prev: SPrintSetup | undefined;
+  let captured = false;
+  const nextSnap = nextPrintSetup ? { ...nextPrintSetup } : undefined;
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (!captured) {
+        prev = ws.printSetup ? { ...ws.printSetup } : undefined;
+        captured = true;
+      }
+      return updateWorksheet(wb, sheetId, (curr) => ({
+        ...curr,
+        printSetup: nextSnap ? { ...nextSnap } : undefined,
+      }));
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!captured) return wb;
+      return updateWorksheet(wb, sheetId, (curr) => ({
+        ...curr,
+        printSetup: prev ? { ...prev } : undefined,
+      }));
     },
   };
 }
