@@ -1,0 +1,446 @@
+import type { ReactNode } from 'react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  ChevronDown,
+  ChevronUp,
+  ClipboardPaste,
+  Columns3,
+  Copy,
+  FilePlus2,
+  Filter,
+  Grid3x3,
+  Italic,
+  LayoutPanelLeft,
+  Merge,
+  PaintBucket,
+  PanelRight,
+  Percent,
+  Plus,
+  Printer,
+  Rows3,
+  Scissors,
+  Sigma,
+  SortAsc,
+  Table2,
+  Underline,
+  WrapText,
+  ZoomIn,
+} from 'lucide-react';
+import { useEditorStore } from '@/store/useEditorStore';
+import { useSheetStore } from '@/store/useSheetStore';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import type { SheetRibbonTabId } from '@/types/sheets';
+
+const SHEET_TABS: Array<{ id: SheetRibbonTabId; label: string }> = [
+  { id: 'home', label: 'Home' },
+  { id: 'insert', label: 'Insert' },
+  { id: 'pageLayout', label: 'Page Layout' },
+  { id: 'formulas', label: 'Formulas' },
+  { id: 'data', label: 'Data' },
+  { id: 'review', label: 'Review' },
+  { id: 'view', label: 'View' },
+];
+
+function RibbonGroup({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex h-full shrink-0 flex-col justify-between border-r border-[#E1DFDD] px-2.5 py-1">
+      <div className="flex flex-1 items-center gap-1">{children}</div>
+      <div className="mt-0.5 text-center text-[9.5px] leading-none text-[#605E5C]">
+        {label}
+      </div>
+    </div>
+  );
+}
+
+function RibbonLargeButton({
+  icon,
+  label,
+  active,
+  disabled,
+  title,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  active?: boolean;
+  disabled?: boolean;
+  title?: string;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title ?? label}
+      onClick={onClick}
+      className={`flex h-[56px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[3px] px-1.5 text-[10px] leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+        active
+          ? 'bg-[#D6EBDD] font-semibold text-[#185A36] ring-1 ring-[#217346]/40'
+          : 'text-[#323130] hover:bg-[#E7F2EB]'
+      }`}
+    >
+      <span className="flex h-5 w-5 items-center justify-center">{icon}</span>
+      <span className="text-center whitespace-nowrap">{label}</span>
+    </button>
+  );
+}
+
+function RibbonSmallButton({
+  icon,
+  label,
+  active,
+  disabled,
+  title,
+  onClick,
+}: {
+  icon?: ReactNode;
+  label?: string;
+  active?: boolean;
+  disabled?: boolean;
+  title?: string;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title ?? label}
+      onClick={onClick}
+      className={`inline-flex h-[24px] items-center gap-1 rounded-[3px] px-1.5 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+        active
+          ? 'bg-[#D6EBDD] font-semibold text-[#185A36] ring-1 ring-[#217346]/40'
+          : 'text-[#323130] hover:bg-[#E7F2EB]'
+      }`}
+    >
+      {icon}
+      {label && <span>{label}</span>}
+    </button>
+  );
+}
+
+export function SheetRibbon() {
+  const showRibbon = useEditorStore((s) => s.showRibbon);
+  const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
+  const setShowBackstage = useEditorStore((s) => s.setShowBackstage);
+
+  const activeRibbonTab = useSheetStore((s) => s.activeRibbonTab);
+  const setActiveRibbonTab = useSheetStore((s) => s.setActiveRibbonTab);
+  const showFormulaBar = useSheetStore((s) => s.showFormulaBar);
+  const showGridlines = useSheetStore((s) => s.showGridlines);
+  const showHeadings = useSheetStore((s) => s.showHeadings);
+  const toggleSheetViewOption = useSheetStore((s) => s.toggleSheetViewOption);
+  const addWorksheet = useSheetStore((s) => s.addWorksheet);
+  const setZoom = useSheetStore((s) => s.setZoom);
+  const zoom = useSheetStore((s) => s.zoom);
+  const newWorkbook = useSheetStore((s) => s.newWorkbook);
+
+  const showSheetInspectorPane = useWorkspaceStore((s) => s.showSheetInspectorPane);
+  const toggleSheetInspectorPane = useWorkspaceStore((s) => s.toggleSheetInspectorPane);
+
+  const handleTabClick = (tab: SheetRibbonTabId) => {
+    setActiveRibbonTab(tab);
+    if (!showRibbon) {
+      toggleViewOption('showRibbon');
+    }
+  };
+
+  return (
+    <div className="no-print flex shrink-0 flex-col border-b border-[#D2D0CE] bg-[#FAF9F8] select-none">
+      {/* Tab Strip */}
+      <div className="flex h-[28px] items-end justify-between border-b border-[#E1DFDD] bg-[#F3F2F1] px-2">
+        <div className="flex items-end gap-0.5">
+          <button
+            type="button"
+            onClick={() => setShowBackstage(true)}
+            className="mr-1 flex h-[24px] items-center rounded-t-[3px] bg-[#217346] px-3.5 text-[11.5px] font-medium text-white transition-colors hover:bg-[#185A36]"
+          >
+            File
+          </button>
+
+          {SHEET_TABS.map((tab) => {
+            const isActive = showRibbon && activeRibbonTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleTabClick(tab.id)}
+                onDoubleClick={() => toggleViewOption('showRibbon')}
+                className={`relative flex h-[24px] items-center rounded-t-[3px] px-3 text-[11.5px] transition-colors ${
+                  isActive
+                    ? 'bg-[#FAF9F8] font-semibold text-[#185A36] shadow-[0_-2px_0_0_#217346_inset]'
+                    : 'text-[#323130] hover:bg-[#E1DFDD]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => toggleViewOption('showRibbon')}
+          title={showRibbon ? 'Collapse the Ribbon (Ctrl+F1)' : 'Expand the Ribbon (Ctrl+F1)'}
+          aria-label={showRibbon ? 'Collapse the Ribbon' : 'Expand the Ribbon'}
+          className="mb-0.5 flex h-5 w-5 items-center justify-center rounded text-[#605E5C] hover:bg-[#E1DFDD] hover:text-[#201F1E]"
+        >
+          {showRibbon ? (
+            <ChevronUp className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" />
+          )}
+        </button>
+      </div>
+
+      {/* Ribbon Content */}
+      {showRibbon && (
+        <div className="flex h-[82px] items-stretch overflow-x-auto overflow-y-hidden bg-[#FAF9F8] px-1">
+          {activeRibbonTab === 'home' && (
+            <>
+              <RibbonGroup label="Clipboard">
+                <RibbonLargeButton
+                  icon={<ClipboardPaste className="h-5 w-5 text-[#217346]" />}
+                  label="Paste"
+                  disabled
+                  title="Paste (arrives in Stage 4 — MT4)"
+                />
+                <div className="flex flex-col gap-0.5">
+                  <RibbonSmallButton
+                    icon={<Scissors className="h-3.5 w-3.5" />}
+                    label="Cut"
+                    disabled
+                    title="Cut (arrives in Stage 4 — MT4)"
+                  />
+                  <RibbonSmallButton
+                    icon={<Copy className="h-3.5 w-3.5" />}
+                    label="Copy"
+                    disabled
+                    title="Copy (arrives in Stage 4 — MT4)"
+                  />
+                </div>
+              </RibbonGroup>
+
+              <RibbonGroup label="Font">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-1">
+                    <span className="inline-flex h-[22px] w-[96px] items-center rounded border border-[#C8C6C4] bg-white px-1.5 text-[10.5px] text-[#605E5C]">
+                      Calibri
+                    </span>
+                    <span className="inline-flex h-[22px] w-[36px] items-center justify-center rounded border border-[#C8C6C4] bg-white text-[10.5px] text-[#605E5C]">
+                      11
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-0.5">
+                    <RibbonSmallButton icon={<Bold className="h-3.5 w-3.5" />} disabled title="Bold (MT5)" />
+                    <RibbonSmallButton icon={<Italic className="h-3.5 w-3.5" />} disabled title="Italic (MT5)" />
+                    <RibbonSmallButton icon={<Underline className="h-3.5 w-3.5" />} disabled title="Underline (MT5)" />
+                    <RibbonSmallButton icon={<PaintBucket className="h-3.5 w-3.5" />} disabled title="Fill Color (MT5)" />
+                  </div>
+                </div>
+              </RibbonGroup>
+
+              <RibbonGroup label="Alignment">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-0.5">
+                    <RibbonSmallButton icon={<AlignLeft className="h-3.5 w-3.5" />} disabled title="Align Left (MT5)" />
+                    <RibbonSmallButton icon={<AlignCenter className="h-3.5 w-3.5" />} disabled title="Align Center (MT5)" />
+                    <RibbonSmallButton icon={<AlignRight className="h-3.5 w-3.5" />} disabled title="Align Right (MT5)" />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <RibbonSmallButton icon={<WrapText className="h-3.5 w-3.5" />} label="Wrap" disabled title="Wrap Text (MT5)" />
+                    <RibbonSmallButton icon={<Merge className="h-3.5 w-3.5" />} label="Merge" disabled title="Merge & Center (MT5)" />
+                  </div>
+                </div>
+              </RibbonGroup>
+
+              <RibbonGroup label="Number">
+                <div className="flex flex-col gap-1">
+                  <span className="inline-flex h-[22px] w-[96px] items-center rounded border border-[#C8C6C4] bg-white px-1.5 text-[10.5px] text-[#605E5C]">
+                    General
+                  </span>
+                  <div className="flex items-center gap-0.5">
+                    <RibbonSmallButton label="$" disabled title="Currency Format (MT3/MT5)" />
+                    <RibbonSmallButton icon={<Percent className="h-3.5 w-3.5" />} disabled title="Percentage Format (MT3/MT5)" />
+                    <RibbonSmallButton label="," disabled title="Comma Style (MT3/MT5)" />
+                  </div>
+                </div>
+              </RibbonGroup>
+
+              <RibbonGroup label="Cells">
+                <RibbonLargeButton
+                  icon={<Plus className="h-5 w-5 text-[#217346]" />}
+                  label="Add Sheet"
+                  title="Add a new worksheet tab"
+                  onClick={() => addWorksheet()}
+                />
+                <RibbonLargeButton
+                  icon={<FilePlus2 className="h-5 w-5 text-[#217346]" />}
+                  label="New Book"
+                  title="Create a new blank workbook"
+                  onClick={() => newWorkbook()}
+                />
+              </RibbonGroup>
+
+              <RibbonGroup label="Editing">
+                <RibbonLargeButton
+                  icon={<Sigma className="h-5 w-5 text-[#217346]" />}
+                  label="AutoSum"
+                  disabled
+                  title="AutoSum (arrives in Stage 3/5)"
+                />
+              </RibbonGroup>
+            </>
+          )}
+
+          {activeRibbonTab === 'insert' && (
+            <>
+              <RibbonGroup label="Tables">
+                <RibbonLargeButton
+                  icon={<Table2 className="h-5 w-5 text-[#217346]" />}
+                  label="New Sheet"
+                  onClick={() => addWorksheet()}
+                />
+              </RibbonGroup>
+              <RibbonGroup label="Structure">
+                <RibbonLargeButton
+                  icon={<Rows3 className="h-5 w-5 text-[#605E5C]" />}
+                  label="Insert Row"
+                  disabled
+                  title="Insert Row (arrives in Stage 4 — MT4)"
+                />
+                <RibbonLargeButton
+                  icon={<Columns3 className="h-5 w-5 text-[#605E5C]" />}
+                  label="Insert Col"
+                  disabled
+                  title="Insert Column (arrives in Stage 4 — MT4)"
+                />
+              </RibbonGroup>
+            </>
+          )}
+
+          {activeRibbonTab === 'pageLayout' && (
+            <>
+              <RibbonGroup label="Sheet Options">
+                <div className="flex flex-col gap-0.5">
+                  <RibbonSmallButton
+                    icon={<Grid3x3 className="h-3.5 w-3.5" />}
+                    label="Gridlines"
+                    active={showGridlines}
+                    onClick={() => toggleSheetViewOption('showGridlines')}
+                  />
+                  <RibbonSmallButton
+                    icon={<LayoutPanelLeft className="h-3.5 w-3.5" />}
+                    label="Headings"
+                    active={showHeadings}
+                    onClick={() => toggleSheetViewOption('showHeadings')}
+                  />
+                </div>
+              </RibbonGroup>
+              <RibbonGroup label="Page Setup">
+                <RibbonLargeButton
+                  icon={<Printer className="h-5 w-5 text-[#605E5C]" />}
+                  label="Print Setup"
+                  disabled
+                  title="Print Setup & PDF Export (arrives in Stage 6 — MT6)"
+                />
+              </RibbonGroup>
+            </>
+          )}
+
+          {activeRibbonTab === 'formulas' && (
+            <RibbonGroup label="Function Library">
+              <RibbonLargeButton
+                icon={<Sigma className="h-5 w-5 text-[#217346]" />}
+                label="Functions"
+                disabled
+                title="Excel & Google Sheets Formula Engine arrives in Stage 3 (MT3)"
+              />
+            </RibbonGroup>
+          )}
+
+          {activeRibbonTab === 'data' && (
+            <RibbonGroup label="Sort & Filter">
+              <RibbonLargeButton
+                icon={<SortAsc className="h-5 w-5 text-[#605E5C]" />}
+                label="Sort"
+                disabled
+                title="Sort & AutoFilter arrive in Stage 5 (MT5)"
+              />
+              <RibbonLargeButton
+                icon={<Filter className="h-5 w-5 text-[#605E5C]" />}
+                label="Filter"
+                disabled
+                title="AutoFilter arrives in Stage 5 (MT5)"
+              />
+            </RibbonGroup>
+          )}
+
+          {activeRibbonTab === 'review' && (
+            <RibbonGroup label="Workbook">
+              <RibbonLargeButton
+                icon={<PanelRight className="h-5 w-5 text-[#217346]" />}
+                label="Details"
+                active={showSheetInspectorPane}
+                onClick={toggleSheetInspectorPane}
+              />
+            </RibbonGroup>
+          )}
+
+          {activeRibbonTab === 'view' && (
+            <>
+              <RibbonGroup label="Show">
+                <div className="flex flex-col gap-0.5">
+                  <RibbonSmallButton
+                    icon={<Sigma className="h-3.5 w-3.5" />}
+                    label="Formula Bar"
+                    active={showFormulaBar}
+                    onClick={() => toggleSheetViewOption('showFormulaBar')}
+                  />
+                  <RibbonSmallButton
+                    icon={<Grid3x3 className="h-3.5 w-3.5" />}
+                    label="Gridlines"
+                    active={showGridlines}
+                    onClick={() => toggleSheetViewOption('showGridlines')}
+                  />
+                  <RibbonSmallButton
+                    icon={<LayoutPanelLeft className="h-3.5 w-3.5" />}
+                    label="Headings"
+                    active={showHeadings}
+                    onClick={() => toggleSheetViewOption('showHeadings')}
+                  />
+                </div>
+              </RibbonGroup>
+
+              <RibbonGroup label="Zoom">
+                <RibbonLargeButton
+                  icon={<ZoomIn className="h-5 w-5 text-[#217346]" />}
+                  label={`${Math.round(zoom * 100)}%`}
+                  title="Reset zoom to 100%"
+                  onClick={() => setZoom(1)}
+                />
+              </RibbonGroup>
+
+              <RibbonGroup label="Task Panes">
+                <RibbonLargeButton
+                  icon={<PanelRight className="h-5 w-5 text-[#217346]" />}
+                  label="Inspector"
+                  active={showSheetInspectorPane}
+                  onClick={toggleSheetInspectorPane}
+                />
+              </RibbonGroup>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
