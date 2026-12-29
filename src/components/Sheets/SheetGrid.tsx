@@ -131,6 +131,7 @@ export interface SheetGridProps {
 
 const ROW_OVERSCAN = 6;
 const COL_OVERSCAN = 4;
+const SHEET_PASTEBOARD_PAD = 40;
 
 function isSafeHyperlinkUrl(raw: string): boolean {
   return /^(https?:\/\/|mailto:)/i.test(raw.trim());
@@ -2204,7 +2205,7 @@ export function SheetGrid({
   const activeInTopLeft = activeCell.row < frozenRows && activeCell.col < frozenCols;
 
   return (
-    <div className="relative isolate flex flex-1 overflow-hidden">
+    <div className="relative isolate flex flex-1 overflow-hidden bg-[#E6E6E6]">
       <style>{`@keyframes tdp-marching-ants { to { stroke-dashoffset: -18; } }`}</style>
 
       {/* Scrollable Virtualized Host */}
@@ -2217,11 +2218,21 @@ export function SheetGrid({
         onScroll={handleScroll}
         onKeyDown={handleGridKeyDown}
         onPaste={handlePasteEvent}
-        className={`relative flex-1 overflow-auto bg-white outline-none select-none ${
+        className={`relative flex-1 overflow-auto bg-[#E6E6E6] outline-none select-none ${
           formatPainterActive ? 'cursor-crosshair' : ''
         }`}
       >
-        <div style={{ position: 'relative', width: totalW, height: totalH }}>
+        <div
+          style={{
+            width: totalW + SHEET_PASTEBOARD_PAD,
+            height: totalH + SHEET_PASTEBOARD_PAD,
+          }}
+        >
+          <div
+            data-testid="sheet-paper"
+            className="relative bg-white shadow-[0_2px_10px_rgba(0,0,0,0.16)]"
+            style={{ width: totalW, height: totalH }}
+          >
           {/* MAIN SCROLLABLE QUADRANT */}
           <div
             data-testid="sheet-quadrant-main"
@@ -2430,6 +2441,7 @@ export function SheetGrid({
                 style={{ width: 1, zIndex: 4 }}
               />
             )}
+          </div>
           </div>
         </div>
       </div>
