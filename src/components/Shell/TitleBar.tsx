@@ -339,10 +339,10 @@ export function TitleBar() {
 
   return (
     <header
-      className={`no-print flex h-8 shrink-0 items-center justify-between border-b border-white/25 px-2 text-white select-none ${SHELL_THEME_CLASSES.neutral.barBg}`}
+      className={`no-print grid h-8 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-b border-white/25 px-2 text-white select-none ${SHELL_THEME_CLASSES.neutral.barBg}`}
     >
       {/* Left: Brand + Quick Access Toolbar */}
-      <div className="flex items-center gap-1">
+      <div className="flex min-w-0 items-center justify-start gap-1">
         <img
           src="/assets/icons/icon-64.png"
           alt="TDP Development Suite"
@@ -460,10 +460,10 @@ export function TitleBar() {
       </div>
 
       {/* Center: Document Title + Legacy badge */}
-      <div className="flex min-w-0 items-center gap-2 text-[12px] font-normal tracking-wide text-white/95">
+      <div className="flex min-w-0 items-center justify-center gap-2 text-[12px] font-normal tracking-wide text-white/95">
         <span className="truncate">
           {isSheetActive && activeWorkbook
-            ? `${activeWorkbook.metadata.fileName} — TDP Development Suite (Sheets)`
+            ? `${activeWorkbook.metadata.fileName} — TDP Development Suite`
             : hasOpenDocument
               ? `${fileName} — TDP Development Suite`
               : 'TDP Development Suite'}
@@ -493,7 +493,7 @@ export function TitleBar() {
       </div>
 
       {/* Right: Download button + Office-style Quick Search */}
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex min-w-0 shrink-0 items-center justify-end gap-2">
         <DownloadLatestButton />
         <div className={`relative flex items-center ${!hasAnyOpenDoc || isSheetActive ? 'opacity-45' : ''}`}>
         <div className="flex items-center gap-1.5 rounded bg-white/15 px-2 py-0.5 text-[11px] text-white/85 focus-within:bg-white focus-within:text-[#201F1E]">
