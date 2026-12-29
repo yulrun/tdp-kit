@@ -7,7 +7,7 @@ import { CanvasWorkspace } from '@/components/Shell/CanvasWorkspace';
 import { DocumentTabs } from '@/components/Shell/DocumentTabs';
 import { InspectorDock } from '@/components/Shell/InspectorDock';
 import { PageTabs } from '@/components/Shell/PageTabs';
-import { PrintSheetView, triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
+import { PrintSheetView } from '@/components/Shell/PrintSheetView';
 import { RibbonShell } from '@/components/Shell/RibbonShell';
 import { SaveBeforeCloseDialog } from '@/components/Shell/SaveBeforeCloseDialog';
 import { ShapeSheetDrawer } from '@/components/Shell/ShapeSheetDrawer';
@@ -178,6 +178,23 @@ export function App() {
         return;
       }
 
+      // Hijack browser Ctrl+P / Cmd+P before input guard so Print Preview opens everywhere
+      if (mod && !e.shiftKey && key === 'p') {
+        const sheetModeActive =
+          useSheetStore.getState().hasOpenWorkbook &&
+          useWorkspaceStore.getState().activeMode === 'sheet';
+        if (sheetModeActive || store.hasOpenDocument) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (sheetModeActive) {
+            useSheetStore.getState().setShowPrintPreview(true);
+          } else {
+            store.setDialogOpen('printPreview', true);
+          }
+          return;
+        }
+      }
+
       // Skip canvas/editor shortcuts when typing in form fields
       if (inInput) return;
 
@@ -284,12 +301,6 @@ export function App() {
       }
 
       if (!store.hasOpenDocument) return;
-
-      if (mod && !e.shiftKey && key === 'p') {
-        e.preventDefault();
-        triggerBrowserPrint();
-        return;
-      }
 
       // History shortcuts
       if (mod && !e.shiftKey && key === 'z') {
@@ -472,8 +483,8 @@ export function App() {
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, []);
 
   return (

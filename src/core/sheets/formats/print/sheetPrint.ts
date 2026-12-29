@@ -34,7 +34,7 @@ const HEADING_ROW_HEIGHT_PX = 20;
 
 export interface SheetPrintOptions {
   selectionRange?: SRangeRef;
-  printScope?: 'activeSheet' | 'selection';
+  printScope?: 'allSheets' | 'activeSheet' | 'selection';
 }
 
 export interface SheetPaperDimensionsIn {
@@ -182,18 +182,18 @@ export function buildWorksheetPrintPlan(
   const orientation = ps?.orientation ?? 'portrait';
   const paper = getPaperSizeInches(ps?.paperSize ?? 1, orientation);
 
-  const marginLeftIn = Math.max(0, ps?.marginLeft ?? 0.5);
-  const marginRightIn = Math.max(0, ps?.marginRight ?? 0.5);
-  const marginTopIn = Math.max(0, ps?.marginTop ?? 0.5);
-  const marginBottomIn = Math.max(0, ps?.marginBottom ?? 0.5);
+  const marginLeftIn = Math.max(0, ps?.marginLeft ?? 0.25);
+  const marginRightIn = Math.max(0, ps?.marginRight ?? 0.25);
+  const marginTopIn = Math.max(0, ps?.marginTop ?? 0.25);
+  const marginBottomIn = Math.max(0, ps?.marginBottom ?? 0.25);
 
   const printableWidthIn = Math.max(1, paper.width - marginLeftIn - marginRightIn);
   const printableHeightIn = Math.max(1, paper.height - marginTopIn - marginBottomIn);
 
-  const showGridlines = ps?.gridLines ?? ws.showGridlines;
+  const showGridlines = ps?.gridLines ?? false;
   const showHeadings = ps?.headings ?? false;
-  const horizontalCentered = Boolean(ps?.horizontalCentered);
-  const verticalCentered = Boolean(ps?.verticalCentered);
+  const horizontalCentered = ps?.horizontalCentered ?? true;
+  const verticalCentered = ps?.verticalCentered ?? true;
 
   const usedRange = resolvePrintBounds(ws, options);
   const rowCount = Math.max(usedRange.endRow + 1, 1);
@@ -222,15 +222,20 @@ export function buildWorksheetPrintPlan(
   const printableWidthPx = printableWidthIn * PRINT_DPI;
   const printableHeightPx = printableHeightIn * PRINT_DPI;
 
+  const useDefaultFit =
+    ps?.fitToWidth === undefined && ps?.fitToHeight === undefined && ps?.scale === undefined;
+  const effFitW = useDefaultFit ? 1 : ps?.fitToWidth;
+  const effFitH = useDefaultFit ? 1 : ps?.fitToHeight;
+
   let scale = Math.max(0.1, Math.min(4, (ps?.scale ?? 100) / 100));
-  const hasFitW = Boolean(ps?.fitToWidth && ps.fitToWidth > 0);
-  const hasFitH = Boolean(ps?.fitToHeight && ps.fitToHeight > 0);
+  const hasFitW = Boolean(effFitW && effFitW > 0);
+  const hasFitH = Boolean(effFitH && effFitH > 0);
   if (hasFitW || hasFitH) {
     const fitScaleW = hasFitW
-      ? (printableWidthPx * ps!.fitToWidth!) / totalContentW
+      ? (printableWidthPx * effFitW!) / totalContentW
       : Number.POSITIVE_INFINITY;
     const fitScaleH = hasFitH
-      ? (printableHeightPx * ps!.fitToHeight!) / totalContentH
+      ? (printableHeightPx * effFitH!) / totalContentH
       : Number.POSITIVE_INFINITY;
     scale = Math.max(0.1, Math.min(1, fitScaleW, fitScaleH));
   }
@@ -242,12 +247,12 @@ export function buildWorksheetPrintPlan(
   const maxSliceH = Math.max(24, printableHeightPx / scale - headingOffsetH);
 
   const colChunks =
-    ps?.fitToWidth && ps.fitToWidth === 1
+    effFitW === 1
       ? [{ start: usedRange.startCol, end: usedRange.endCol }]
       : partitionAxisForPrint(usedRange.startCol, usedRange.endCol, colOffsets, maxSliceW);
 
   const rowChunks =
-    ps?.fitToHeight && ps.fitToHeight === 1
+    effFitH === 1
       ? [{ start: usedRange.startRow, end: usedRange.endRow }]
       : partitionAxisForPrint(usedRange.startRow, usedRange.endRow, rowOffsets, maxSliceH);
 

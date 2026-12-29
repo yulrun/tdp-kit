@@ -169,14 +169,14 @@ export function computePrintTiles(
 ): PrintTilingPlan {
   const cells = page.sheet.cells;
 
-  const rawPageWidth = readNumericCell(cells, 'PageWidth', PAPER_SIZES.letter.widthIn);
-  const rawPageHeight = readNumericCell(cells, 'PageHeight', PAPER_SIZES.letter.heightIn);
-  const pageWidth = rawPageWidth > 0 ? rawPageWidth : PAPER_SIZES.letter.widthIn;
-  const pageHeight = rawPageHeight > 0 ? rawPageHeight : PAPER_SIZES.letter.heightIn;
+  const rawPageWidth = readNumericCell(cells, 'PageWidth', PAPER_SIZES.tabloid.heightIn);
+  const rawPageHeight = readNumericCell(cells, 'PageHeight', PAPER_SIZES.tabloid.widthIn);
+  const pageWidth = rawPageWidth > 0 ? rawPageWidth : PAPER_SIZES.tabloid.heightIn;
+  const pageHeight = rawPageHeight > 0 ? rawPageHeight : PAPER_SIZES.tabloid.widthIn;
 
-  // Resolve base paper size
-  const paperKindNum = Math.round(readNumericCell(cells, 'PaperKind', 1));
-  const defaultPaperId: PaperSizeId = PAPER_KIND_MAP[paperKindNum] ?? 'letter';
+  // Resolve base paper size (default Tabloid Landscape)
+  const paperKindNum = Math.round(readNumericCell(cells, 'PaperKind', 4));
+  const defaultPaperId: PaperSizeId = PAPER_KIND_MAP[paperKindNum] ?? 'tabloid';
   const paperId: PaperSizeId = overrides?.paperSize ?? defaultPaperId;
   const spec = PAPER_SIZES[paperId];
 
@@ -191,9 +191,9 @@ export function computePrintTiles(
       ? overrides.paperHeightIn
       : spec.heightIn;
 
-  // Apply orientation (1 = Portrait, 2 = Landscape in Visio)
+  // Apply orientation (1 = Portrait, 2 = Landscape in Visio; default Landscape)
   const cellOrientation =
-    Math.round(readNumericCell(cells, 'PrintPageOrientation', 1)) === 2
+    Math.round(readNumericCell(cells, 'PrintPageOrientation', 2)) === 2
       ? 'landscape'
       : 'portrait';
 

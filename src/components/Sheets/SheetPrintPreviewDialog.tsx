@@ -46,10 +46,22 @@ export function SheetPrintPreviewDialog() {
     [workbook, session],
   );
 
-  const [printScope, setPrintScope] = useState<'activeSheet' | 'selection'>('activeSheet');
+  const [printScope, setPrintScope] = useState<'allSheets' | 'activeSheet' | 'selection'>('allSheets');
   const [pageIdx, setPageIdx] = useState(0);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [customMarginsOpen, setCustomMarginsOpen] = useState(false);
+
+  const visibleSheets = useMemo(() => {
+    if (!workbook) return [];
+    const vis = workbook.sheets.filter((s) => !s.hidden);
+    return vis.length > 0 ? vis : workbook.sheets;
+  }, [workbook]);
+
+  const sheetsToPreview = useMemo(() => {
+    if (!worksheet) return [];
+    if (printScope === 'allSheets') return visibleSheets;
+    return [worksheet];
+  }, [worksheet, visibleSheets, printScope]);
 
   const printOptions: SheetPrintOptions = useMemo(
     () => ({
@@ -59,18 +71,26 @@ export function SheetPrintPreviewDialog() {
     [printScope, selectionRange],
   );
 
-  const plan = useMemo(() => {
-    if (!worksheet) return null;
-    return buildWorksheetPrintPlan(worksheet, printOptions);
-  }, [worksheet, printOptions]);
+  const previewEntries = useMemo(() => {
+    return sheetsToPreview.flatMap((ws) => {
+      const wsPlan = buildWorksheetPrintPlan(ws, printOptions);
+      return wsPlan.tiles.map((tile) => ({ ws, plan: wsPlan, tile }));
+    });
+  }, [sheetsToPreview, printOptions]);
 
-  const safePageIdx = plan ? Math.min(pageIdx, Math.max(0, plan.tiles.length - 1)) : 0;
-  const activeTile = plan?.tiles[safePageIdx] ?? null;
+  const safePageIdx = Math.min(pageIdx, Math.max(0, previewEntries.length - 1));
+  const activeEntry = previewEntries[safePageIdx] ?? null;
+  const plan = activeEntry?.plan ?? null;
 
   const activeSvg = useMemo(() => {
-    if (!workbook || !worksheet || !plan || !activeTile) return '';
-    return renderWorksheetTileToSvgString(workbook, worksheet, plan, activeTile);
-  }, [workbook, worksheet, plan, activeTile]);
+    if (!workbook || !activeEntry) return '';
+    return renderWorksheetTileToSvgString(
+      workbook,
+      activeEntry.ws,
+      activeEntry.plan,
+      activeEntry.tile,
+    );
+  }, [workbook, activeEntry]);
 
   if (!showPrintPreview || !workbook || !worksheet || !plan) {
     return null;
@@ -83,21 +103,21 @@ export function SheetPrintPreviewDialog() {
     ps?.marginTop === 0 &&
     ps?.marginBottom === 0;
   const isNarrowMargins =
-    ps?.marginLeft === 0.25 &&
-    ps?.marginRight === 0.25 &&
-    ps?.marginTop === 0.5 &&
-    ps?.marginBottom === 0.5;
+    !ps ||
+    (ps.marginLeft === 0.25 &&
+      ps.marginRight === 0.25 &&
+      ps.marginTop === 0.25 &&
+      ps.marginBottom === 0.25);
   const isWideMargins =
     ps?.marginLeft === 1 &&
     ps?.marginRight === 1 &&
     ps?.marginTop === 1 &&
     ps?.marginBottom === 1;
   const isNormalMargins =
-    !ps ||
-    (ps.marginLeft === 0.7 &&
-      ps.marginRight === 0.7 &&
-      ps.marginTop === 0.75 &&
-      ps.marginBottom === 0.75);
+    ps?.marginLeft === 0.7 &&
+    ps?.marginRight === 0.7 &&
+    ps?.marginTop === 0.75 &&
+    ps?.marginBottom === 0.75;
   const marginMode = customMarginsOpen
     ? 'custom'
     : isNoneMargins
@@ -110,8 +130,10 @@ export function SheetPrintPreviewDialog() {
             ? 'normal'
             : 'custom';
 
+  const useDefaultFit =
+    ps?.fitToWidth === undefined && ps?.fitToHeight === undefined && ps?.scale === undefined;
   const scaleMode =
-    ps?.fitToWidth === 1 && ps?.fitToHeight === 1
+    useDefaultFit || (ps?.fitToWidth === 1 && ps?.fitToHeight === 1)
       ? 'fit1'
       : ps?.fitToWidth === 1 && !ps?.fitToHeight
         ? 'fitCols'
@@ -128,7 +150,7 @@ export function SheetPrintPreviewDialog() {
     if (mode === 'none') {
       updatePrintSetup({ marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0 });
     } else if (mode === 'narrow') {
-      updatePrintSetup({ marginTop: 0.5, marginBottom: 0.5, marginLeft: 0.25, marginRight: 0.25 });
+      updatePrintSetup({ marginTop: 0.25, marginBottom: 0.25, marginLeft: 0.25, marginRight: 0.25 });
     } else if (mode === 'wide') {
       updatePrintSetup({ marginTop: 1, marginBottom: 1, marginLeft: 1, marginRight: 1 });
     } else {
@@ -175,8 +197,10 @@ export function SheetPrintPreviewDialog() {
   const handleExportPdf = async () => {
     setExportingPdf(true);
     try {
+      const sheetIds =
+        printScope === 'allSheets' ? visibleSheets.map((s) => s.id) : [worksheet.id];
       const pdfBytes = await exportWorkbookToPdf(workbook, {
-        sheetIds: [worksheet.id],
+        sheetIds,
         ...printOptions,
       });
       const base = (workbook.metadata.fileName || 'Book1').replace(/\.[^.]+$/, '');
@@ -184,12 +208,19 @@ export function SheetPrintPreviewDialog() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${base}_${worksheet.name.replace(/[^\w-]+/g, '_')}.pdf`;
+      a.download =
+        printScope === 'allSheets'
+          ? `${base}.pdf`
+          : `${base}_${worksheet.name.replace(/[^\w-]+/g, '_')}.pdf`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setStatusMessage(`Exported "${worksheet.name}" as PDF.`);
+      setStatusMessage(
+        printScope === 'allSheets'
+          ? 'Exported all sheets as PDF.'
+          : `Exported "${worksheet.name}" as PDF.`,
+      );
     } finally {
       setExportingPdf(false);
     }
@@ -259,12 +290,13 @@ export function SheetPrintPreviewDialog() {
                 aria-label="Print scope"
                 value={printScope}
                 onChange={(e) => {
-                  setPrintScope(e.target.value as 'activeSheet' | 'selection');
+                  setPrintScope(e.target.value as 'allSheets' | 'activeSheet' | 'selection');
                   setPageIdx(0);
                 }}
                 className="h-8 w-full rounded border border-[#C8C6C4] bg-white px-2 text-[12px]"
               >
-                <option value="activeSheet">Active Sheet (Used Area)</option>
+                <option value="allSheets">All Sheets ({visibleSheets.length})</option>
+                <option value="activeSheet">Active Sheet ({worksheet.name})</option>
                 <option value="selection" disabled={!selectionRange}>
                   Selection {selectionRange ? `(${formatRangeA1(selectionRange)})` : ''}
                 </option>
@@ -324,7 +356,7 @@ export function SheetPrintPreviewDialog() {
                 className="h-8 w-full rounded border border-[#C8C6C4] bg-white px-2 text-[12px]"
               >
                 <option value="none">None (0&quot; — Full Paper)</option>
-                <option value="narrow">Narrow (0.25&quot; L/R, 0.5&quot; T/B)</option>
+                <option value="narrow">Narrow (0.25&quot; All Sides)</option>
                 <option value="normal">Normal (0.7&quot; L/R, 0.75&quot; T/B)</option>
                 <option value="wide">Wide (1.0&quot; All Sides)</option>
                 <option value="custom">Custom Margins...</option>
@@ -333,10 +365,10 @@ export function SheetPrintPreviewDialog() {
                 <div className="grid grid-cols-2 gap-2 rounded border border-[#E1DFDD] bg-white p-2">
                   {(
                     [
-                      ['marginTop', 'Top (in)', ps?.marginTop ?? 0.75],
-                      ['marginBottom', 'Bottom (in)', ps?.marginBottom ?? 0.75],
-                      ['marginLeft', 'Left (in)', ps?.marginLeft ?? 0.7],
-                      ['marginRight', 'Right (in)', ps?.marginRight ?? 0.7],
+                      ['marginTop', 'Top (in)', ps?.marginTop ?? 0.25],
+                      ['marginBottom', 'Bottom (in)', ps?.marginBottom ?? 0.25],
+                      ['marginLeft', 'Left (in)', ps?.marginLeft ?? 0.25],
+                      ['marginRight', 'Right (in)', ps?.marginRight ?? 0.25],
                     ] as const
                   ).map(([key, label, val]) => (
                     <label key={key} className="block space-y-0.5 text-[10px] font-semibold text-[#605E5C]">
@@ -380,7 +412,7 @@ export function SheetPrintPreviewDialog() {
               <label className="flex cursor-pointer items-center gap-2 text-[12px]">
                 <input
                   type="checkbox"
-                  checked={Boolean(ps?.horizontalCentered)}
+                  checked={ps?.horizontalCentered ?? true}
                   onChange={(e) =>
                     updatePrintSetup({ horizontalCentered: e.target.checked })
                   }
@@ -390,7 +422,7 @@ export function SheetPrintPreviewDialog() {
               <label className="flex cursor-pointer items-center gap-2 text-[12px]">
                 <input
                   type="checkbox"
-                  checked={Boolean(ps?.verticalCentered)}
+                  checked={ps?.verticalCentered ?? true}
                   onChange={(e) =>
                     updatePrintSetup({ verticalCentered: e.target.checked })
                   }
@@ -404,7 +436,7 @@ export function SheetPrintPreviewDialog() {
               <label className="flex cursor-pointer items-center gap-2 text-[12px]">
                 <input
                   type="checkbox"
-                  checked={Boolean(ps?.gridLines ?? worksheet.showGridlines)}
+                  checked={Boolean(ps?.gridLines ?? false)}
                   onChange={(e) => updatePrintSetup({ gridLines: e.target.checked })}
                 />
                 <span>Print Gridlines</span>
@@ -436,7 +468,8 @@ export function SheetPrintPreviewDialog() {
           <div className="flex min-w-0 flex-1 flex-col bg-[#E6E6E6]">
             <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#D2D0CE] bg-[#F3F2F1] px-4 text-[11px] text-[#323130]">
               <span>
-                Page <strong>{safePageIdx + 1}</strong> of <strong>{plan.tiles.length}</strong>
+                Page <strong>{safePageIdx + 1}</strong> of <strong>{previewEntries.length}</strong>
+                {printScope === 'allSheets' && activeEntry ? ` — ${activeEntry.ws.name}` : ''}
               </span>
               <div className="flex items-center gap-1">
                 <button
@@ -450,8 +483,8 @@ export function SheetPrintPreviewDialog() {
                 </button>
                 <button
                   type="button"
-                  disabled={safePageIdx >= plan.tiles.length - 1}
-                  onClick={() => setPageIdx((p) => Math.min(plan.tiles.length - 1, p + 1))}
+                  disabled={safePageIdx >= previewEntries.length - 1}
+                  onClick={() => setPageIdx((p) => Math.min(previewEntries.length - 1, p + 1))}
                   className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#C8C6C4] bg-white hover:bg-[#FAF9F8] disabled:opacity-40"
                   aria-label="Next page"
                 >

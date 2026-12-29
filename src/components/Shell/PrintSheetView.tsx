@@ -28,10 +28,15 @@ interface VisioPrintSnapshot {
   pageHeight: number;
 }
 
+interface SheetPrintEntry {
+  key: string;
+  plan: SheetPrintPlan;
+  svg: string;
+}
+
 interface SheetPrintSnapshot {
   kind: 'sheet';
-  plan: SheetPrintPlan;
-  tileSvgs: string[];
+  entries: SheetPrintEntry[];
 }
 
 type PrintSnapshot = VisioPrintSnapshot | SheetPrintSnapshot;
@@ -119,16 +124,28 @@ export function PrintSheetView() {
           flushSync(() => setSnapshot(null));
           return;
         }
-        const plan = buildWorksheetPrintPlan(ws, sheetPrintOptions);
-        upsertPrintPageStyle(plan.paperWidthIn, plan.paperHeightIn);
-        const tileSvgs = plan.tiles.map((tile) =>
-          renderWorksheetTileToSvgString(wb, ws, plan, tile),
-        );
+        const targetSheets =
+          sheetPrintOptions?.printScope === 'allSheets'
+            ? wb.sheets.filter((s) => !s.hidden)
+            : [ws];
+        const sheetsToPrint = targetSheets.length > 0 ? targetSheets : [ws];
+        const firstPlan = buildWorksheetPrintPlan(sheetsToPrint[0], sheetPrintOptions);
+        upsertPrintPageStyle(firstPlan.paperWidthIn, firstPlan.paperHeightIn);
+        const entries: SheetPrintEntry[] = [];
+        for (const sheet of sheetsToPrint) {
+          const plan = buildWorksheetPrintPlan(sheet, sheetPrintOptions);
+          for (const tile of plan.tiles) {
+            entries.push({
+              key: `${sheet.id}-${tile.pageIndex}`,
+              plan,
+              svg: renderWorksheetTileToSvgString(wb, sheet, plan, tile),
+            });
+          }
+        }
         flushSync(() => {
           setSnapshot({
             kind: 'sheet',
-            plan,
-            tileSvgs,
+            entries,
           });
         });
         return;
@@ -181,12 +198,11 @@ export function PrintSheetView() {
   }
 
   if (snapshot.kind === 'sheet') {
-    const { plan, tileSvgs } = snapshot;
     return (
       <div className="print-only" aria-hidden="true">
-        {plan.tiles.map((tile, idx) => (
+        {snapshot.entries.map(({ key, plan, svg }) => (
           <div
-            key={tile.pageIndex}
+            key={key}
             className="print-sheet"
             style={{
               width: `${plan.paperWidthIn}in`,
@@ -207,7 +223,7 @@ export function PrintSheetView() {
                 width: `${plan.printableWidthIn}in`,
                 height: `${plan.printableHeightIn}in`,
               }}
-              dangerouslySetInnerHTML={{ __html: tileSvgs[idx] ?? '' }}
+              dangerouslySetInnerHTML={{ __html: svg }}
             />
           </div>
         ))}

@@ -103,7 +103,22 @@ export function createEmptyWorksheet(
     rowMeta: options?.rowMeta ? { ...options.rowMeta } : {},
     defaultColWidth: options?.defaultColWidth,
     defaultRowHeight: options?.defaultRowHeight,
-    printSetup: options?.printSetup ? { ...options.printSetup } : undefined,
+    printSetup: options?.printSetup
+      ? { ...options.printSetup }
+      : {
+          orientation: 'portrait',
+          paperSize: 1,
+          marginLeft: 0.25,
+          marginRight: 0.25,
+          marginTop: 0.25,
+          marginBottom: 0.25,
+          fitToWidth: 1,
+          fitToHeight: 1,
+          horizontalCentered: true,
+          verticalCentered: true,
+          gridLines: false,
+          headings: false,
+        },
     conditionalFormats: options?.conditionalFormats
       ? options.conditionalFormats.map((r) => ({
           ...r,

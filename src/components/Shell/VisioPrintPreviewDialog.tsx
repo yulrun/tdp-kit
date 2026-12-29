@@ -136,9 +136,9 @@ export function VisioPrintPreviewDialog() {
   }
 
   const cells = activePage.sheet.cells;
-  const pageW = readNum(cells.PageWidth?.numericValue, cells.PageWidth?.value, 8.5);
+  const pageW = readNum(cells.PageWidth?.numericValue, cells.PageWidth?.value, 17);
   const pageH = readNum(cells.PageHeight?.numericValue, cells.PageHeight?.value, 11);
-  const kindVal = Math.round(readNum(cells.PaperKind?.numericValue, cells.PaperKind?.value, 1));
+  const kindVal = Math.round(readNum(cells.PaperKind?.numericValue, cells.PaperKind?.value, 4));
   const orientVal = Math.round(
     readNum(
       cells.PrintPageOrientation?.numericValue,
@@ -146,7 +146,7 @@ export function VisioPrintPreviewDialog() {
       kindVal === 4 || pageW > pageH ? 2 : 1,
     ),
   );
-  const paperSize: PaperSizeId = PAPER_ID_BY_KIND[kindVal] ?? 'letter';
+  const paperSize: PaperSizeId = PAPER_ID_BY_KIND[kindVal] ?? 'tabloid';
   const orientation: 'portrait' | 'landscape' =
     kindVal === 4 || orientVal === 2 ? 'landscape' : 'portrait';
 
