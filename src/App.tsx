@@ -176,7 +176,50 @@ export function App() {
         return;
       }
 
-      if (sheetModeActive) return;
+      if (sheetModeActive) {
+        const sheetStore = useSheetStore.getState();
+        if (mod && !e.shiftKey && key === 's') {
+          e.preventDefault();
+          void (async () => {
+            try {
+              const activeSession = sheetStore.openWorkbooks.find(
+                (s) => s.id === sheetStore.activeWorkbookId,
+              );
+              if (!activeSession) return;
+              const prevName = activeSession.workbook.metadata.fileName;
+              const srcFormat = activeSession.workbook.metadata.sourceFormat;
+              const outFormat =
+                srcFormat === 'xls' || srcFormat === 'new' ? 'xlsx' : srcFormat;
+              const baseName = prevName.replace(/\.(xlsx|xlsm|xls|ods|csv|tsv)$/i, '');
+              const outName = `${baseName}.${outFormat}`;
+              const bytes = await sheetStore.saveWorkbookBytes(outFormat);
+              const result = await saveBytesWithPicker(bytes, outName, outFormat);
+              if (result.saved) {
+                sheetStore.markWorkbookSaved(result.fileName, outFormat);
+                sheetStore.setStatusMessage(`Saved "${result.fileName}".`);
+              } else if (result.method === 'cancelled') {
+                sheetStore.setStatusMessage('Save cancelled.');
+              }
+            } catch (err) {
+              sheetStore.setStatusMessage(
+                `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          })();
+          return;
+        }
+        if (mod && !e.shiftKey && key === 'z') {
+          e.preventDefault();
+          sheetStore.undo();
+          return;
+        }
+        if ((mod && !e.shiftKey && key === 'y') || (mod && e.shiftKey && key === 'z')) {
+          e.preventDefault();
+          sheetStore.redo();
+          return;
+        }
+        return;
+      }
 
       // File shortcuts
       if (mod && !e.shiftKey && key === 's') {

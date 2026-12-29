@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AlignCenter,
   AlignLeft,
@@ -19,6 +19,7 @@ import {
   Paintbrush,
   PanelRight,
   Percent,
+  Pin,
   Plus,
   Printer,
   RefreshCw,
@@ -176,6 +177,9 @@ export function SheetRibbon() {
   const setShowBackstage = useEditorStore((s) => s.setShowBackstage);
 
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
+  const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
+  const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
+  const activeCell = useSheetStore((s) => s.activeCell);
   const activeRibbonTab = useSheetStore((s) => s.activeRibbonTab);
   const setActiveRibbonTab = useSheetStore((s) => s.setActiveRibbonTab);
   const showFormulaBar = useSheetStore((s) => s.showFormulaBar);
@@ -183,10 +187,65 @@ export function SheetRibbon() {
   const showHeadings = useSheetStore((s) => s.showHeadings);
   const toggleSheetViewOption = useSheetStore((s) => s.toggleSheetViewOption);
   const addWorksheet = useSheetStore((s) => s.addWorksheet);
+  const copySelection = useSheetStore((s) => s.copySelection);
+  const pasteClipboard = useSheetStore((s) => s.pasteClipboard);
+  const insertRows = useSheetStore((s) => s.insertRows);
+  const insertCols = useSheetStore((s) => s.insertCols);
+  const setFreezePanes = useSheetStore((s) => s.setFreezePanes);
   const recalculateWorkbook = useSheetStore((s) => s.recalculateWorkbook);
   const setZoom = useSheetStore((s) => s.setZoom);
   const zoom = useSheetStore((s) => s.zoom);
   const newWorkbook = useSheetStore((s) => s.newWorkbook);
+
+  const [showFreezeMenu, setShowFreezeMenu] = useState(false);
+  const freezeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showFreezeMenu) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (freezeMenuRef.current && !freezeMenuRef.current.contains(e.target as Node)) {
+        setShowFreezeMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    return () => document.removeEventListener('mousedown', onDocDown);
+  }, [showFreezeMenu]);
+
+  const activeSession = openWorkbooks.find((s) => s.id === activeWorkbookId);
+  const activeSheet = activeSession?.workbook.sheets.find(
+    (ws) => ws.id === activeSession.activeSheetId,
+  );
+  const isFrozen = Boolean(activeSheet && (activeSheet.frozenRows > 0 || activeSheet.frozenCols > 0));
+
+  const syncSystemClipboard = (payload: { tsv: string; html: string } | null) => {
+    if (!payload || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+        const item = new ClipboardItem({
+          'text/plain': new Blob([payload.tsv], { type: 'text/plain' }),
+          'text/html': new Blob([payload.html], { type: 'text/html' }),
+        });
+        void navigator.clipboard.write([item]).catch(() => {
+          void navigator.clipboard.writeText(payload.tsv).catch(() => {});
+        });
+      } else if (navigator.clipboard.writeText) {
+        void navigator.clipboard.writeText(payload.tsv).catch(() => {});
+      }
+    } catch {
+      // Ignore permission errors
+    }
+  };
+
+  const handleRibbonPaste = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+      void navigator.clipboard
+        .readText()
+        .then((text) => pasteClipboard({ text }))
+        .catch(() => pasteClipboard());
+    } else {
+      pasteClipboard();
+    }
+  };
 
   const activeMode = useWorkspaceStore((s) => s.activeMode);
   const layoutMode = useWorkspaceStore((s) => s.layoutMode);
@@ -265,24 +324,24 @@ export function SheetRibbon() {
             <>
               <RibbonGroup label="Clipboard">
                 <RibbonLargeButton
-                  icon={<ClipboardPaste className="h-[18px] w-[18px]" />}
+                  icon={<ClipboardPaste className="h-[18px] w-[18px] text-[#217346]" />}
                   label="Paste"
                   compact
-                  disabled
-                  title="Paste (arrives in Stage 4 — MT4)"
+                  title="Paste (Ctrl+V)"
+                  onClick={handleRibbonPaste}
                 />
                 <div className="flex flex-col justify-center gap-0.5">
                   <RibbonMiniButton
                     icon={<Scissors className="h-3 w-3" />}
                     label="Cut"
-                    disabled
-                    title="Cut (arrives in Stage 4 — MT4)"
+                    title="Cut (Ctrl+X)"
+                    onClick={() => syncSystemClipboard(copySelection(true))}
                   />
                   <RibbonMiniButton
                     icon={<Copy className="h-3 w-3" />}
                     label="Copy"
-                    disabled
-                    title="Copy (arrives in Stage 4 — MT4)"
+                    title="Copy (Ctrl+C)"
+                    onClick={() => syncSystemClipboard(copySelection(false))}
                   />
                   <RibbonMiniButton
                     icon={<Paintbrush className="h-3 w-3" />}
@@ -376,16 +435,16 @@ export function SheetRibbon() {
               </RibbonGroup>
               <RibbonGroup label="Structure">
                 <RibbonLargeButton
-                  icon={<Rows3 className="h-5 w-5 text-[#605E5C]" />}
+                  icon={<Rows3 className="h-5 w-5 text-[#217346]" />}
                   label="Insert Row"
-                  disabled
-                  title="Insert Row (arrives in Stage 4 — MT4)"
+                  title="Insert row above active cell"
+                  onClick={() => insertRows(activeCell.row, 1)}
                 />
                 <RibbonLargeButton
-                  icon={<Columns3 className="h-5 w-5 text-[#605E5C]" />}
+                  icon={<Columns3 className="h-5 w-5 text-[#217346]" />}
                   label="Insert Col"
-                  disabled
-                  title="Insert Column (arrives in Stage 4 — MT4)"
+                  title="Insert column left of active cell"
+                  onClick={() => insertCols(activeCell.col, 1)}
                 />
               </RibbonGroup>
             </>
@@ -481,6 +540,73 @@ export function SheetRibbon() {
                     active={showHeadings}
                     onClick={() => toggleSheetViewOption('showHeadings')}
                   />
+                </div>
+              </RibbonGroup>
+
+              <RibbonGroup label="Window">
+                <div className="relative" ref={freezeMenuRef}>
+                  <RibbonLargeButton
+                    icon={<Pin className="h-5 w-5 text-[#217346]" />}
+                    label="Freeze Panes"
+                    active={isFrozen}
+                    title="Freeze rows and columns so they stay visible while scrolling"
+                    onClick={() => setShowFreezeMenu((v) => !v)}
+                  />
+                  {showFreezeMenu && (
+                    <div className="absolute top-[60px] left-0 z-50 w-[200px] rounded border border-[#C8C6C4] bg-white py-1 text-[11px] text-[#323130] shadow-lg">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFreezePanes(activeCell.row, activeCell.col);
+                          setShowFreezeMenu(false);
+                        }}
+                        className="flex w-full flex-col items-start px-3 py-1.5 text-left hover:bg-[#E7F2EB]"
+                      >
+                        <span className="font-semibold text-[#201F1E]">Freeze Panes</span>
+                        <span className="text-[10px] text-[#605E5C]">
+                          Keep rows 1–{activeCell.row} and cols 1–{activeCell.col} visible
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFreezePanes(1, 0);
+                          setShowFreezeMenu(false);
+                        }}
+                        className="flex w-full flex-col items-start px-3 py-1.5 text-left hover:bg-[#E7F2EB]"
+                      >
+                        <span className="font-semibold text-[#201F1E]">Freeze Top Row</span>
+                        <span className="text-[10px] text-[#605E5C]">
+                          Keep row 1 visible while scrolling
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFreezePanes(0, 1);
+                          setShowFreezeMenu(false);
+                        }}
+                        className="flex w-full flex-col items-start px-3 py-1.5 text-left hover:bg-[#E7F2EB]"
+                      >
+                        <span className="font-semibold text-[#201F1E]">Freeze First Column</span>
+                        <span className="text-[10px] text-[#605E5C]">
+                          Keep column A visible while scrolling
+                        </span>
+                      </button>
+                      <div className="my-1 border-t border-[#EDEBE9]" />
+                      <button
+                        type="button"
+                        disabled={!isFrozen}
+                        onClick={() => {
+                          setFreezePanes(0, 0);
+                          setShowFreezeMenu(false);
+                        }}
+                        className="flex w-full items-center px-3 py-1.5 text-left hover:bg-[#E7F2EB] disabled:opacity-45"
+                      >
+                        Unfreeze Panes
+                      </button>
+                    </div>
+                  )}
                 </div>
               </RibbonGroup>
 

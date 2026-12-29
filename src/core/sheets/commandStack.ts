@@ -12,7 +12,7 @@ import type {
   SWorkbook,
   SWorksheet,
 } from '../../types/sheets';
-import { cellKey } from './cellAddress';
+import { cellKey, parseCellKey, shiftFormulaRefs } from './cellAddress';
 import { cloneCellStyle } from './workbookFactory';
 
 export interface SheetCommand<T = SWorkbook> {
@@ -609,6 +609,604 @@ export function createReorderSheetCommand(
         sheets: move(wb.sheets, toIndex, fromIndex),
         metadata: { ...wb.metadata, modifiedAt: new Date().toISOString() },
       };
+    },
+  };
+}
+
+export function createBatchColMetaCommand(
+  sheetId: string,
+  entries: ReadonlyArray<{ col: number; meta: SColMeta | undefined }>,
+  label = 'Resize Columns',
+): SheetCommand<SWorkbook> {
+  let prev: Array<{ col: number; meta: SColMeta | undefined }> | null = null;
+  const nextSnap = entries.map((e) => ({ col: e.col, meta: e.meta ? { ...e.meta } : undefined }));
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (prev === null) {
+        prev = nextSnap.map((e) => ({
+          col: e.col,
+          meta: ws.colMeta[e.col] ? { ...ws.colMeta[e.col] } : undefined,
+        }));
+      }
+      return updateWorksheet(wb, sheetId, (curr) => {
+        const colMeta = { ...curr.colMeta };
+        for (const e of nextSnap) {
+          if (e.meta) colMeta[e.col] = { ...e.meta };
+          else delete colMeta[e.col];
+        }
+        return { ...curr, colMeta };
+      });
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!prev) return wb;
+      const snap = prev;
+      return updateWorksheet(wb, sheetId, (curr) => {
+        const colMeta = { ...curr.colMeta };
+        for (const e of snap) {
+          if (e.meta) colMeta[e.col] = { ...e.meta };
+          else delete colMeta[e.col];
+        }
+        return { ...curr, colMeta };
+      });
+    },
+  };
+}
+
+export function createBatchRowMetaCommand(
+  sheetId: string,
+  entries: ReadonlyArray<{ row: number; meta: SRowMeta | undefined }>,
+  label = 'Resize Rows',
+): SheetCommand<SWorkbook> {
+  let prev: Array<{ row: number; meta: SRowMeta | undefined }> | null = null;
+  const nextSnap = entries.map((e) => ({ row: e.row, meta: e.meta ? { ...e.meta } : undefined }));
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (prev === null) {
+        prev = nextSnap.map((e) => ({
+          row: e.row,
+          meta: ws.rowMeta[e.row] ? { ...ws.rowMeta[e.row] } : undefined,
+        }));
+      }
+      return updateWorksheet(wb, sheetId, (curr) => {
+        const rowMeta = { ...curr.rowMeta };
+        for (const e of nextSnap) {
+          if (e.meta) rowMeta[e.row] = { ...e.meta };
+          else delete rowMeta[e.row];
+        }
+        return { ...curr, rowMeta };
+      });
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!prev) return wb;
+      const snap = prev;
+      return updateWorksheet(wb, sheetId, (curr) => {
+        const rowMeta = { ...curr.rowMeta };
+        for (const e of snap) {
+          if (e.meta) rowMeta[e.row] = { ...e.meta };
+          else delete rowMeta[e.row];
+        }
+        return { ...curr, rowMeta };
+      });
+    },
+  };
+}
+
+export function createSetFreezePanesCommand(
+  sheetId: string,
+  frozenRows: number,
+  frozenCols: number,
+  label = 'Freeze Panes',
+): SheetCommand<SWorkbook> {
+  let prev: { frozenRows: number; frozenCols: number } | null = null;
+  const nextRows = Math.max(0, Math.floor(frozenRows));
+  const nextCols = Math.max(0, Math.floor(frozenCols));
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (prev === null) {
+        prev = { frozenRows: ws.frozenRows, frozenCols: ws.frozenCols };
+      }
+      return updateWorksheet(wb, sheetId, (curr) => ({
+        ...curr,
+        frozenRows: nextRows,
+        frozenCols: nextCols,
+      }));
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!prev) return wb;
+      const snap = prev;
+      return updateWorksheet(wb, sheetId, (curr) => ({
+        ...curr,
+        frozenRows: snap.frozenRows,
+        frozenCols: snap.frozenCols,
+      }));
+    },
+  };
+}
+
+export function createSetSheetTabColorCommand(
+  sheetId: string,
+  tabColor: string | undefined,
+  label = 'Set Tab Color',
+): SheetCommand<SWorkbook> {
+  let prevColor: string | undefined;
+  let captured = false;
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (!captured) {
+        captured = true;
+        prevColor = ws.tabColor;
+      }
+      return updateWorksheet(wb, sheetId, (curr) => ({
+        ...curr,
+        tabColor,
+      }));
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!captured) return wb;
+      return updateWorksheet(wb, sheetId, (curr) => ({
+        ...curr,
+        tabColor: prevColor,
+      }));
+    },
+  };
+}
+
+export function createDuplicateSheetCommand(
+  sourceSheetId: string,
+  newSheet: SWorksheet,
+  label = 'Duplicate Worksheet',
+): SheetCommand<SWorkbook> {
+  let prevActiveSheetId = '';
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      if (!prevActiveSheetId) {
+        prevActiveSheetId = wb.activeSheetId;
+      }
+      const srcIdx = wb.sheets.findIndex((s) => s.id === sourceSheetId);
+      const insertAt = srcIdx >= 0 ? srcIdx + 1 : wb.sheets.length;
+      const sheets = wb.sheets.slice();
+      sheets.splice(insertAt, 0, newSheet);
+      return {
+        ...wb,
+        sheets,
+        activeSheetId: newSheet.id,
+        metadata: { ...wb.metadata, modifiedAt: new Date().toISOString() },
+      };
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      const sheets = wb.sheets.filter((s) => s.id !== newSheet.id);
+      const nextActive = sheets.some((s) => s.id === prevActiveSheetId)
+        ? prevActiveSheetId
+        : sheets[0]?.id ?? wb.activeSheetId;
+      return {
+        ...wb,
+        sheets,
+        activeSheetId: nextActive,
+        metadata: { ...wb.metadata, modifiedAt: new Date().toISOString() },
+      };
+    },
+  };
+}
+
+interface SheetStructuralSnapshot {
+  cells: Record<string, SCell>;
+  rowMeta: Record<number, SRowMeta>;
+  colMeta: Record<number, SColMeta>;
+  merges: SMergedRange[];
+  rowCount: number;
+  colCount: number;
+  frozenRows: number;
+  frozenCols: number;
+}
+
+function captureStructuralSnapshot(ws: SWorksheet): SheetStructuralSnapshot {
+  const cells: Record<string, SCell> = {};
+  for (const [k, v] of Object.entries(ws.cells)) cells[k] = { ...v };
+  const rowMeta: Record<number, SRowMeta> = {};
+  for (const [k, v] of Object.entries(ws.rowMeta)) rowMeta[Number(k)] = { ...v };
+  const colMeta: Record<number, SColMeta> = {};
+  for (const [k, v] of Object.entries(ws.colMeta)) colMeta[Number(k)] = { ...v };
+  return {
+    cells,
+    rowMeta,
+    colMeta,
+    merges: ws.merges.map((m) => ({ ...m })),
+    rowCount: ws.rowCount,
+    colCount: ws.colCount,
+    frozenRows: ws.frozenRows,
+    frozenCols: ws.frozenCols,
+  };
+}
+
+function restoreStructuralSnapshot(ws: SWorksheet, snap: SheetStructuralSnapshot): SWorksheet {
+  const cells: Record<string, SCell> = {};
+  for (const [k, v] of Object.entries(snap.cells)) cells[k] = { ...v };
+  const rowMeta: Record<number, SRowMeta> = {};
+  for (const [k, v] of Object.entries(snap.rowMeta)) rowMeta[Number(k)] = { ...v };
+  const colMeta: Record<number, SColMeta> = {};
+  for (const [k, v] of Object.entries(snap.colMeta)) colMeta[Number(k)] = { ...v };
+  return {
+    ...ws,
+    cells,
+    rowMeta,
+    colMeta,
+    merges: snap.merges.map((m) => ({ ...m })),
+    rowCount: snap.rowCount,
+    colCount: snap.colCount,
+    frozenRows: snap.frozenRows,
+    frozenCols: snap.frozenCols,
+  };
+}
+
+function shiftFormulaIndex(
+  formula: string,
+  axis: 'row' | 'col',
+  atIndex: number,
+  delta: number,
+): string {
+  // Rewrite only references at or past `atIndex` along `axis` (skipping string literals & cross-sheet refs)
+  let out = '';
+  let i = 0;
+  while (i < formula.length) {
+    if (formula[i] === '"') {
+      const start = i;
+      i += 1;
+      while (i < formula.length) {
+        if (formula[i] === '"') {
+          if (formula[i + 1] === '"') {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      out += formula.slice(start, i);
+      continue;
+    }
+    const segStart = i;
+    while (i < formula.length && formula[i] !== '"') i += 1;
+    const seg = formula.slice(segStart, i);
+    const refRe =
+      /(?:'(?:[^']|'')*'!|[A-Za-z0-9_.\u0080-\uFFFF]+!)?(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![A-Za-z0-9_(])/g;
+    out += seg.replace(
+      refRe,
+      (full, absCol: string, colLetters: string, absRow: string, rowDigits: string, offset: number) => {
+        if (full.includes('!')) return full;
+        if (offset > 0 && /[A-Za-z0-9_.]/.test(seg[offset - 1])) return full;
+        const dummyRef = `${colLetters}${rowDigits}`;
+        const parsed = parseCellKey(
+          (() => {
+            let col = 0;
+            const upper = colLetters.toUpperCase();
+            for (let k = 0; k < upper.length; k += 1) col = col * 26 + (upper.charCodeAt(k) - 64);
+            return `${Number(rowDigits) - 1}:${col - 1}`;
+          })(),
+        );
+        if (!parsed) return full;
+        void dummyRef;
+        if (axis === 'row') {
+          if (delta > 0 && parsed.row >= atIndex) {
+            return shiftFormulaRefs(`${absCol}${colLetters}${absRow}${rowDigits}`, delta, 0);
+          }
+          if (delta < 0) {
+            const delCount = -delta;
+            if (parsed.row >= atIndex && parsed.row < atIndex + delCount) return '#REF!';
+            if (parsed.row >= atIndex + delCount) {
+              return shiftFormulaRefs(`${absCol}${colLetters}${absRow}${rowDigits}`, delta, 0);
+            }
+          }
+        } else {
+          if (delta > 0 && parsed.col >= atIndex) {
+            return shiftFormulaRefs(`${absCol}${colLetters}${absRow}${rowDigits}`, 0, delta);
+          }
+          if (delta < 0) {
+            const delCount = -delta;
+            if (parsed.col >= atIndex && parsed.col < atIndex + delCount) return '#REF!';
+            if (parsed.col >= atIndex + delCount) {
+              return shiftFormulaRefs(`${absCol}${colLetters}${absRow}${rowDigits}`, 0, delta);
+            }
+          }
+        }
+        return full;
+      },
+    );
+  }
+  return out;
+}
+
+export function createInsertRowsCommand(
+  sheetId: string,
+  atRow: number,
+  count = 1,
+  label = 'Insert Rows',
+): SheetCommand<SWorkbook> {
+  const n = Math.max(1, Math.floor(count));
+  const at = Math.max(0, Math.floor(atRow));
+  let prevSnap: SheetStructuralSnapshot | null = null;
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (!prevSnap) prevSnap = captureStructuralSnapshot(ws);
+
+      return updateWorksheet(wb, sheetId, (curr) => {
+        const nextCells: Record<string, SCell> = {};
+        for (const [k, cell] of Object.entries(curr.cells)) {
+          const ref = parseCellKey(k);
+          if (!ref) continue;
+          const nextRow = ref.row >= at ? ref.row + n : ref.row;
+          const cloned: SCell = { ...cell };
+          if (cloned.formula !== undefined) {
+            cloned.formula = shiftFormulaIndex(cloned.formula, 'row', at, n);
+          }
+          delete cloned.spilledFrom;
+          nextCells[cellKey(nextRow, ref.col)] = cloned;
+        }
+        const nextRowMeta: Record<number, SRowMeta> = {};
+        for (const [k, meta] of Object.entries(curr.rowMeta)) {
+          const r = Number(k);
+          nextRowMeta[r >= at ? r + n : r] = { ...meta };
+        }
+        const nextMerges = curr.merges.map((m) => {
+          if (m.endRow < at) return { ...m };
+          if (m.startRow >= at) {
+            return { ...m, startRow: m.startRow + n, endRow: m.endRow + n };
+          }
+          return { ...m, endRow: m.endRow + n };
+        });
+        return {
+          ...curr,
+          cells: nextCells,
+          rowMeta: nextRowMeta,
+          merges: nextMerges,
+          rowCount: curr.rowCount + n,
+          frozenRows: curr.frozenRows >= at && curr.frozenRows > 0 ? curr.frozenRows + n : curr.frozenRows,
+        };
+      });
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!prevSnap) return wb;
+      const snap = prevSnap;
+      return updateWorksheet(wb, sheetId, (curr) => restoreStructuralSnapshot(curr, snap));
+    },
+  };
+}
+
+export function createDeleteRowsCommand(
+  sheetId: string,
+  atRow: number,
+  count = 1,
+  label = 'Delete Rows',
+): SheetCommand<SWorkbook> {
+  const n = Math.max(1, Math.floor(count));
+  const at = Math.max(0, Math.floor(atRow));
+  let prevSnap: SheetStructuralSnapshot | null = null;
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (!prevSnap) prevSnap = captureStructuralSnapshot(ws);
+
+      return updateWorksheet(wb, sheetId, (curr) => {
+        const nextCells: Record<string, SCell> = {};
+        for (const [k, cell] of Object.entries(curr.cells)) {
+          const ref = parseCellKey(k);
+          if (!ref) continue;
+          if (ref.row >= at && ref.row < at + n) continue;
+          const nextRow = ref.row >= at + n ? ref.row - n : ref.row;
+          const cloned: SCell = { ...cell };
+          if (cloned.formula !== undefined) {
+            cloned.formula = shiftFormulaIndex(cloned.formula, 'row', at, -n);
+          }
+          delete cloned.spilledFrom;
+          nextCells[cellKey(nextRow, ref.col)] = cloned;
+        }
+        const nextRowMeta: Record<number, SRowMeta> = {};
+        for (const [k, meta] of Object.entries(curr.rowMeta)) {
+          const r = Number(k);
+          if (r >= at && r < at + n) continue;
+          nextRowMeta[r >= at + n ? r - n : r] = { ...meta };
+        }
+        const nextMerges: SMergedRange[] = [];
+        for (const m of curr.merges) {
+          if (m.endRow < at) {
+            nextMerges.push({ ...m });
+            continue;
+          }
+          if (m.startRow >= at + n) {
+            nextMerges.push({ ...m, startRow: m.startRow - n, endRow: m.endRow - n });
+            continue;
+          }
+          const nextStart = Math.min(m.startRow, at);
+          const removedOverlap = Math.min(m.endRow, at + n - 1) - Math.max(m.startRow, at) + 1;
+          const nextEnd = m.endRow - removedOverlap;
+          if (nextEnd > nextStart || m.endCol > m.startCol) {
+            nextMerges.push({ ...m, startRow: nextStart, endRow: Math.max(nextStart, nextEnd) });
+          }
+        }
+        const nextFrozenRows =
+          curr.frozenRows > at ? Math.max(at, curr.frozenRows - n) : curr.frozenRows;
+        return {
+          ...curr,
+          cells: nextCells,
+          rowMeta: nextRowMeta,
+          merges: nextMerges,
+          rowCount: Math.max(1, curr.rowCount - n),
+          frozenRows: nextFrozenRows,
+        };
+      });
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!prevSnap) return wb;
+      const snap = prevSnap;
+      return updateWorksheet(wb, sheetId, (curr) => restoreStructuralSnapshot(curr, snap));
+    },
+  };
+}
+
+export function createInsertColsCommand(
+  sheetId: string,
+  atCol: number,
+  count = 1,
+  label = 'Insert Columns',
+): SheetCommand<SWorkbook> {
+  const n = Math.max(1, Math.floor(count));
+  const at = Math.max(0, Math.floor(atCol));
+  let prevSnap: SheetStructuralSnapshot | null = null;
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (!prevSnap) prevSnap = captureStructuralSnapshot(ws);
+
+      return updateWorksheet(wb, sheetId, (curr) => {
+        const nextCells: Record<string, SCell> = {};
+        for (const [k, cell] of Object.entries(curr.cells)) {
+          const ref = parseCellKey(k);
+          if (!ref) continue;
+          const nextCol = ref.col >= at ? ref.col + n : ref.col;
+          const cloned: SCell = { ...cell };
+          if (cloned.formula !== undefined) {
+            cloned.formula = shiftFormulaIndex(cloned.formula, 'col', at, n);
+          }
+          delete cloned.spilledFrom;
+          nextCells[cellKey(ref.row, nextCol)] = cloned;
+        }
+        const nextColMeta: Record<number, SColMeta> = {};
+        for (const [k, meta] of Object.entries(curr.colMeta)) {
+          const c = Number(k);
+          nextColMeta[c >= at ? c + n : c] = { ...meta };
+        }
+        const nextMerges = curr.merges.map((m) => {
+          if (m.endCol < at) return { ...m };
+          if (m.startCol >= at) {
+            return { ...m, startCol: m.startCol + n, endCol: m.endCol + n };
+          }
+          return { ...m, endCol: m.endCol + n };
+        });
+        return {
+          ...curr,
+          cells: nextCells,
+          colMeta: nextColMeta,
+          merges: nextMerges,
+          colCount: curr.colCount + n,
+          frozenCols: curr.frozenCols >= at && curr.frozenCols > 0 ? curr.frozenCols + n : curr.frozenCols,
+        };
+      });
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!prevSnap) return wb;
+      const snap = prevSnap;
+      return updateWorksheet(wb, sheetId, (curr) => restoreStructuralSnapshot(curr, snap));
+    },
+  };
+}
+
+export function createDeleteColsCommand(
+  sheetId: string,
+  atCol: number,
+  count = 1,
+  label = 'Delete Columns',
+): SheetCommand<SWorkbook> {
+  const n = Math.max(1, Math.floor(count));
+  const at = Math.max(0, Math.floor(atCol));
+  let prevSnap: SheetStructuralSnapshot | null = null;
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (!prevSnap) prevSnap = captureStructuralSnapshot(ws);
+
+      return updateWorksheet(wb, sheetId, (curr) => {
+        const nextCells: Record<string, SCell> = {};
+        for (const [k, cell] of Object.entries(curr.cells)) {
+          const ref = parseCellKey(k);
+          if (!ref) continue;
+          if (ref.col >= at && ref.col < at + n) continue;
+          const nextCol = ref.col >= at + n ? ref.col - n : ref.col;
+          const cloned: SCell = { ...cell };
+          if (cloned.formula !== undefined) {
+            cloned.formula = shiftFormulaIndex(cloned.formula, 'col', at, -n);
+          }
+          delete cloned.spilledFrom;
+          nextCells[cellKey(ref.row, nextCol)] = cloned;
+        }
+        const nextColMeta: Record<number, SColMeta> = {};
+        for (const [k, meta] of Object.entries(curr.colMeta)) {
+          const c = Number(k);
+          if (c >= at && c < at + n) continue;
+          nextColMeta[c >= at + n ? c - n : c] = { ...meta };
+        }
+        const nextMerges: SMergedRange[] = [];
+        for (const m of curr.merges) {
+          if (m.endCol < at) {
+            nextMerges.push({ ...m });
+            continue;
+          }
+          if (m.startCol >= at + n) {
+            nextMerges.push({ ...m, startCol: m.startCol - n, endCol: m.endCol - n });
+            continue;
+          }
+          const nextStart = Math.min(m.startCol, at);
+          const removedOverlap = Math.min(m.endCol, at + n - 1) - Math.max(m.startCol, at) + 1;
+          const nextEnd = m.endCol - removedOverlap;
+          if (nextEnd > nextStart || m.endRow > m.startRow) {
+            nextMerges.push({ ...m, startCol: nextStart, endCol: Math.max(nextStart, nextEnd) });
+          }
+        }
+        const nextFrozenCols =
+          curr.frozenCols > at ? Math.max(at, curr.frozenCols - n) : curr.frozenCols;
+        return {
+          ...curr,
+          cells: nextCells,
+          colMeta: nextColMeta,
+          merges: nextMerges,
+          colCount: Math.max(1, curr.colCount - n),
+          frozenCols: nextFrozenCols,
+        };
+      });
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!prevSnap) return wb;
+      const snap = prevSnap;
+      return updateWorksheet(wb, sheetId, (curr) => restoreStructuralSnapshot(curr, snap));
     },
   };
 }

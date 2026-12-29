@@ -1,0 +1,1838 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  cellKey,
+  colToLetter,
+  formatA1,
+  isCellInRange,
+  normalizeRange,
+} from '@/core/sheets/cellAddress';
+import type { SheetClipboardPayload } from '@/core/sheets/clipboard';
+import {
+  computeAutoFillDownTarget,
+  computeJumpTarget,
+} from '@/core/sheets/fillSeries';
+import {
+  canInsertCellRefAtCursor,
+  extractFormulaHighlights,
+  filterFunctionCatalog,
+  findActiveFunctionToken,
+} from '@/core/sheets/formula/formulaEditing';
+import type { SheetFunctionCatalogEntry } from '@/core/sheets/formula/functions';
+import {
+  buildAxisLayout,
+  buildMergeLookup,
+  COL_HEADER_HEIGHT_PX,
+  computeVirtualDimensions,
+  findVisibleRange,
+  getColWidthPx,
+  getRowHeightPx,
+  MAX_COL_WIDTH_PX,
+  MAX_ROW_HEIGHT_PX,
+  MIN_COL_WIDTH_PX,
+  MIN_ROW_HEIGHT_PX,
+  pxToColWidthUnits,
+  pxToRowHeightPt,
+  resolveCellToMergeOrigin,
+  ROW_HEADER_WIDTH_PX,
+} from '@/core/sheets/gridGeometry';
+import { formatCellValueWithStyle } from '@/core/sheets/numberFormat';
+import { DEFAULT_CELL_STYLE, getWorksheetUsedBounds } from '@/core/sheets/workbookFactory';
+import type {
+  SBorderStyle,
+  SCellBorderSide,
+  SCellRef,
+  SCellStyle,
+  SMergedRange,
+  SRangeRef,
+  SWorkbook,
+  SWorksheet,
+} from '@/types/sheets';
+
+export interface SheetGridScrollHandle {
+  scrollToCell: (row: number, col: number) => void;
+  focusGrid: () => void;
+}
+
+export interface SheetGridProps {
+  workbookId: string;
+  workbook: SWorkbook;
+  worksheet: SWorksheet;
+  activeCell: SCellRef;
+  selection: SRangeRef;
+  clipboard: SheetClipboardPayload | null;
+  showGridlines: boolean;
+  showHeadings: boolean;
+  zoom: number;
+  isEditing: boolean;
+  editSource: 'cell' | 'bar';
+  draft: string;
+  caretPos: number;
+  onSelect: (active: SCellRef, range?: SRangeRef) => void;
+  onStartCellEdit: (initialDraft?: string, initialCaret?: number) => void;
+  onDraftChange: (nextDraft: string, nextCaret: number) => void;
+  onCaretChange: (nextCaret: number) => void;
+  onCommitEdit: (moveDir?: 'down' | 'right' | 'up' | 'left' | 'none') => void;
+  onCancelEdit: () => void;
+  onInsertOrReplaceFormulaRef: (range: SRangeRef, isExtendingDrag: boolean) => void;
+  onFinalizeFormulaRefDrag: () => void;
+  onClearRange: (range: SRangeRef) => void;
+  onFillRange: (sourceRange: SRangeRef, targetRange: SRangeRef) => void;
+  onCopy: (cut?: boolean) => { tsv: string; html: string } | null;
+  onPaste: (external?: { text?: string; html?: string }) => void;
+  onClearClipboard: () => void;
+  onSetColWidth: (cols: number[], widthUnits: number) => void;
+  onSetRowHeight: (rows: number[], heightPt: number) => void;
+  onAutoFitColumns: (cols: number[]) => void;
+  onAutoFitRows: (rows: number[]) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  scrollHandleRef?: React.MutableRefObject<SheetGridScrollHandle | null>;
+}
+
+const ROW_OVERSCAN = 6;
+const COL_OVERSCAN = 4;
+
+function mapBorderCss(side?: SCellBorderSide): string | undefined {
+  if (!side) return undefined;
+  const color = side.color ?? '#000000';
+  const styleWidths: Record<SBorderStyle, string> = {
+    thin: `1px solid ${color}`,
+    medium: `2px solid ${color}`,
+    thick: `3px solid ${color}`,
+    dashed: `1px dashed ${color}`,
+    dotted: `1px dotted ${color}`,
+    double: `3px double ${color}`,
+  };
+  return styleWidths[side.style];
+}
+
+function buildCellStyleCss(style: SCellStyle | undefined, zoom: number): CSSProperties {
+  if (!style) return {};
+  const css: CSSProperties = {};
+  if (style.font?.bold) css.fontWeight = 700;
+  if (style.font?.italic) css.fontStyle = 'italic';
+  const decorations: string[] = [];
+  if (style.font?.underline) decorations.push('underline');
+  if (style.font?.strike) decorations.push('line-through');
+  if (decorations.length > 0) css.textDecoration = decorations.join(' ');
+  if (style.font?.color) css.color = style.font.color;
+  if (style.font?.family) css.fontFamily = style.font.family;
+  if (style.font?.size) css.fontSize = `${Math.round(style.font.size * 1.15 * zoom)}px`;
+
+  if (style.fill?.pattern !== 'none' && style.fill?.color) {
+    css.backgroundColor = style.fill.color;
+  }
+  if (style.alignment?.horizontal) {
+    css.textAlign = style.alignment.horizontal;
+  }
+  if (style.alignment?.wrapText) {
+    css.whiteSpace = 'pre-wrap';
+    css.wordBreak = 'break-word';
+  }
+  if (style.alignment?.vertical === 'top') css.alignItems = 'flex-start';
+  else if (style.alignment?.vertical === 'middle') css.alignItems = 'center';
+  else if (style.alignment?.vertical === 'bottom') css.alignItems = 'flex-end';
+
+  const bt = mapBorderCss(style.borders?.top);
+  const br = mapBorderCss(style.borders?.right);
+  const bb = mapBorderCss(style.borders?.bottom);
+  const bl = mapBorderCss(style.borders?.left);
+  if (bt) css.borderTop = bt;
+  if (br) css.borderRight = br;
+  if (bb) css.borderBottom = bb;
+  if (bl) css.borderLeft = bl;
+
+  return css;
+}
+
+interface ResizeDragState {
+  axis: 'col' | 'row';
+  index: number;
+  startClient: number;
+  startSizePx: number;
+  currentSizePx: number;
+  guideOffsetPx: number;
+  tooltipX: number;
+  tooltipY: number;
+  targetIndices: number[];
+}
+
+export function SheetGrid({
+  workbookId,
+  workbook,
+  worksheet,
+  activeCell,
+  selection,
+  clipboard,
+  showGridlines,
+  showHeadings,
+  zoom,
+  isEditing,
+  editSource,
+  draft,
+  caretPos,
+  onSelect,
+  onStartCellEdit,
+  onDraftChange,
+  onCaretChange,
+  onCommitEdit,
+  onCancelEdit,
+  onInsertOrReplaceFormulaRef,
+  onFinalizeFormulaRefDrag,
+  onClearRange,
+  onFillRange,
+  onCopy,
+  onPaste,
+  onClearClipboard,
+  onSetColWidth,
+  onSetRowHeight,
+  onAutoFitColumns,
+  onAutoFitRows,
+  onUndo,
+  onRedo,
+  scrollHandleRef,
+}: SheetGridProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const cellEditorRef = useRef<HTMLTextAreaElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const [viewport, setViewport] = useState({
+    scrollTop: 0,
+    scrollLeft: 0,
+    width: 1000,
+    height: 600,
+  });
+  const [resizeDrag, setResizeDrag] = useState<ResizeDragState | null>(null);
+  const [fillPreview, setFillPreview] = useState<SRangeRef | null>(null);
+  const [cellAcIdx, setCellAcIdx] = useState(0);
+  const [cellAcDismissedFor, setCellAcDismissedFor] = useState<string | null>(null);
+
+  // Pointer drag state held in refs for smooth updates without stale closures
+  const selectingRef = useRef<{
+    mode: 'cells' | 'rows' | 'cols' | 'formulaRef';
+    anchorRow: number;
+    anchorCol: number;
+  } | null>(null);
+  const fillDragRef = useRef<{ source: SRangeRef } | null>(null);
+
+  const { rowCount, colCount } = useMemo(
+    () => computeVirtualDimensions(worksheet),
+    [worksheet],
+  );
+
+  const rowLayout = useMemo(
+    () => buildAxisLayout(rowCount, (r) => getRowHeightPx(worksheet, r, zoom)),
+    [rowCount, worksheet, zoom],
+  );
+  const colLayout = useMemo(
+    () => buildAxisLayout(colCount, (c) => getColWidthPx(worksheet, c, zoom)),
+    [colCount, worksheet, zoom],
+  );
+
+  const mergeLookup = useMemo(() => buildMergeLookup(worksheet.merges), [worksheet.merges]);
+
+  const colHeaderH = showHeadings ? Math.max(20, Math.round(COL_HEADER_HEIGHT_PX * zoom)) : 0;
+  const rowHeaderW = showHeadings ? Math.max(32, Math.round(ROW_HEADER_WIDTH_PX * zoom)) : 0;
+
+  const frozenRows = Math.min(Math.max(0, worksheet.frozenRows), Math.max(0, rowCount - 1));
+  const frozenCols = Math.min(Math.max(0, worksheet.frozenCols), Math.max(0, colCount - 1));
+  const frozenH = rowLayout.offsets[frozenRows] ?? 0;
+  const frozenW = colLayout.offsets[frozenCols] ?? 0;
+
+  const totalW = rowHeaderW + colLayout.totalSize;
+  const totalH = colHeaderH + rowLayout.totalSize;
+  const topBandH = colHeaderH + frozenH;
+  const leftBandW = rowHeaderW + frozenW;
+
+  const normSelection = useMemo(() => normalizeRange(selection), [selection]);
+
+  // Reset scroll offset on sheet switch
+  useEffect(() => {
+    const el = containerRef.current;
+    if (el) {
+      el.scrollTop = 0;
+      el.scrollLeft = 0;
+      setViewport((v) => ({ ...v, scrollTop: 0, scrollLeft: 0 }));
+    }
+  }, [workbookId, worksheet.id]);
+
+  // Observe container size
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      setViewport((prev) => ({
+        ...prev,
+        width: el.clientWidth || 1000,
+        height: el.clientHeight || 600,
+        scrollTop: el.scrollTop,
+        scrollLeft: el.scrollLeft,
+      }));
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      const el = containerRef.current;
+      if (!el) return;
+      setViewport((prev) => {
+        if (
+          prev.scrollTop === el.scrollTop &&
+          prev.scrollLeft === el.scrollLeft &&
+          prev.width === el.clientWidth &&
+          prev.height === el.clientHeight
+        ) {
+          return prev;
+        }
+        return {
+          scrollTop: el.scrollTop,
+          scrollLeft: el.scrollLeft,
+          width: el.clientWidth,
+          height: el.clientHeight,
+        };
+      });
+    });
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+    },
+    [],
+  );
+
+  const visRows = useMemo(
+    () =>
+      findVisibleRange(
+        rowLayout,
+        viewport.scrollTop,
+        Math.max(0, viewport.height - topBandH),
+        frozenRows,
+        ROW_OVERSCAN,
+      ),
+    [rowLayout, viewport.scrollTop, viewport.height, topBandH, frozenRows],
+  );
+
+  const visCols = useMemo(
+    () =>
+      findVisibleRange(
+        colLayout,
+        viewport.scrollLeft,
+        Math.max(0, viewport.width - leftBandW),
+        frozenCols,
+        COL_OVERSCAN,
+      ),
+    [colLayout, viewport.scrollLeft, viewport.width, leftBandW, frozenCols],
+  );
+
+  const scrollToCell = useCallback(
+    (row: number, col: number) => {
+      const el = containerRef.current;
+      if (!el) return;
+      let nextTop = el.scrollTop;
+      let nextLeft = el.scrollLeft;
+
+      if (row >= frozenRows) {
+        const cellTop = rowLayout.offsets[row] - frozenH;
+        const cellBottom = rowLayout.offsets[row + 1] - frozenH;
+        const visH = Math.max(0, el.clientHeight - topBandH);
+        if (cellTop < nextTop) nextTop = cellTop;
+        else if (cellBottom > nextTop + visH) nextTop = Math.max(0, cellBottom - visH);
+      }
+
+      if (col >= frozenCols) {
+        const cellLeft = colLayout.offsets[col] - frozenW;
+        const cellRight = colLayout.offsets[col + 1] - frozenW;
+        const visW = Math.max(0, el.clientWidth - leftBandW);
+        if (cellLeft < nextLeft) nextLeft = cellLeft;
+        else if (cellRight > nextLeft + visW) nextLeft = Math.max(0, cellRight - visW);
+      }
+
+      if (nextTop !== el.scrollTop || nextLeft !== el.scrollLeft) {
+        el.scrollTop = nextTop;
+        el.scrollLeft = nextLeft;
+        handleScroll();
+      }
+    },
+    [frozenRows, frozenCols, frozenH, frozenW, topBandH, leftBandW, rowLayout, colLayout, handleScroll],
+  );
+
+  const focusGrid = useCallback(() => {
+    containerRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    if (scrollHandleRef) {
+      scrollHandleRef.current = { scrollToCell, focusGrid };
+    }
+    return () => {
+      if (scrollHandleRef) scrollHandleRef.current = null;
+    };
+  }, [scrollHandleRef, scrollToCell, focusGrid]);
+
+  // Focus inline cell editor when editing starts in cell mode
+  useEffect(() => {
+    if (isEditing && editSource === 'cell') {
+      requestAnimationFrame(() => {
+        const el = cellEditorRef.current;
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          el.setSelectionRange(len, len);
+        }
+      });
+    }
+  }, [isEditing, editSource, activeCell.row, activeCell.col]);
+
+  const formulaHighlights = useMemo(
+    () =>
+      isEditing && draft.startsWith('=')
+        ? extractFormulaHighlights(draft, worksheet.name).filter((h) => h.isCurrentSheet)
+        : [],
+    [isEditing, draft, worksheet.name],
+  );
+
+  const showCellAutocomplete = isEditing && editSource === 'cell';
+  const cellFnToken = useMemo(
+    () => (showCellAutocomplete ? findActiveFunctionToken(draft, caretPos) : null),
+    [showCellAutocomplete, draft, caretPos],
+  );
+  const cellAcMatches = useMemo(() => {
+    if (!cellFnToken) return [];
+    if (cellAcDismissedFor === `${cellFnToken.start}:${cellFnToken.prefix}`) return [];
+    return filterFunctionCatalog(cellFnToken.prefix, 8);
+  }, [cellFnToken, cellAcDismissedFor]);
+
+  useEffect(() => {
+    setCellAcIdx(0);
+  }, [cellFnToken?.prefix, cellFnToken?.start]);
+
+  const acceptCellAutocomplete = (entry: SheetFunctionCatalogEntry) => {
+    if (!cellFnToken) return;
+    const before = draft.slice(0, cellFnToken.start);
+    const after = draft.slice(cellFnToken.end);
+    const inserted = `${entry.name}(`;
+    const nextDraft = `${before}${inserted}${after}`;
+    const nextCaret = before.length + inserted.length;
+    setCellAcDismissedFor(null);
+    onDraftChange(nextDraft, nextCaret);
+    requestAnimationFrame(() => {
+      const el = cellEditorRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
+  const getCellRect = (r1: number, c1: number, r2: number, c2: number) => {
+    const startR = Math.max(0, Math.min(rowCount - 1, r1));
+    const endR = Math.max(startR, Math.min(rowCount - 1, r2));
+    const startC = Math.max(0, Math.min(colCount - 1, c1));
+    const endC = Math.max(startC, Math.min(colCount - 1, c2));
+    const x = colLayout.offsets[startC];
+    const y = rowLayout.offsets[startR];
+    const w = colLayout.offsets[endC + 1] - x;
+    const h = rowLayout.offsets[endR + 1] - y;
+    return { x, y, w, h };
+  };
+
+  const getCellFromPointer = useCallback(
+    (clientX: number, clientY: number): SCellRef | null => {
+      const el = containerRef.current;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+
+      let targetCol = 0;
+      if (relX < rowHeaderW) {
+        targetCol = 0;
+      } else if (relX < leftBandW && frozenCols > 0) {
+        const localX = relX - rowHeaderW;
+        targetCol = 0;
+        for (let c = 0; c < frozenCols; c += 1) {
+          if (localX >= colLayout.offsets[c] && localX < colLayout.offsets[c + 1]) {
+            targetCol = c;
+            break;
+          }
+        }
+      } else {
+        const contentX = relX - rowHeaderW + el.scrollLeft;
+        let lo = frozenCols;
+        let hi = colCount - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (colLayout.offsets[mid + 1] <= contentX) lo = mid + 1;
+          else hi = mid;
+        }
+        targetCol = lo;
+      }
+
+      let targetRow = 0;
+      if (relY < colHeaderH) {
+        targetRow = 0;
+      } else if (relY < topBandH && frozenRows > 0) {
+        const localY = relY - colHeaderH;
+        targetRow = 0;
+        for (let r = 0; r < frozenRows; r += 1) {
+          if (localY >= rowLayout.offsets[r] && localY < rowLayout.offsets[r + 1]) {
+            targetRow = r;
+            break;
+          }
+        }
+      } else {
+        const contentY = relY - colHeaderH + el.scrollTop;
+        let lo = frozenRows;
+        let hi = rowCount - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (rowLayout.offsets[mid + 1] <= contentY) lo = mid + 1;
+          else hi = mid;
+        }
+        targetRow = lo;
+      }
+
+      return {
+        row: Math.max(0, Math.min(rowCount - 1, targetRow)),
+        col: Math.max(0, Math.min(colCount - 1, targetCol)),
+      };
+    },
+    [
+      rowHeaderW,
+      colHeaderH,
+      leftBandW,
+      topBandH,
+      frozenCols,
+      frozenRows,
+      colLayout,
+      rowLayout,
+      colCount,
+      rowCount,
+    ],
+  );
+
+  // Global mousemove/mouseup for selection drags & fill handle drags
+  useEffect(() => {
+    const onWindowMove = (e: MouseEvent) => {
+      if (fillDragRef.current) {
+        const hit = getCellFromPointer(e.clientX, e.clientY);
+        if (!hit) return;
+        const src = fillDragRef.current.source;
+        const drDown = hit.row > src.endRow ? hit.row - src.endRow : 0;
+        const drUp = hit.row < src.startRow ? src.startRow - hit.row : 0;
+        const dcRight = hit.col > src.endCol ? hit.col - src.endCol : 0;
+        const dcLeft = hit.col < src.startCol ? src.startCol - hit.col : 0;
+        const max = Math.max(drDown, drUp, dcRight, dcLeft);
+        if (max === 0) {
+          setFillPreview(src);
+        } else if (drDown === max) {
+          setFillPreview({ ...src, endRow: hit.row });
+        } else if (drUp === max) {
+          setFillPreview({ ...src, startRow: hit.row });
+        } else if (dcRight === max) {
+          setFillPreview({ ...src, endCol: hit.col });
+        } else {
+          setFillPreview({ ...src, startCol: hit.col });
+        }
+        return;
+      }
+
+      const sel = selectingRef.current;
+      if (!sel) return;
+      const hit = getCellFromPointer(e.clientX, e.clientY);
+      if (!hit) return;
+
+      if (sel.mode === 'formulaRef') {
+        const nextRange = normalizeRange({
+          startRow: sel.anchorRow,
+          startCol: sel.anchorCol,
+          endRow: hit.row,
+          endCol: hit.col,
+        });
+        onInsertOrReplaceFormulaRef(nextRange, true);
+      } else if (sel.mode === 'cols') {
+        const range = normalizeRange({
+          startRow: 0,
+          startCol: sel.anchorCol,
+          endRow: rowCount - 1,
+          endCol: hit.col,
+        });
+        onSelect({ row: 0, col: sel.anchorCol }, range);
+      } else if (sel.mode === 'rows') {
+        const range = normalizeRange({
+          startRow: sel.anchorRow,
+          startCol: 0,
+          endRow: hit.row,
+          endCol: colCount - 1,
+        });
+        onSelect({ row: sel.anchorRow, col: 0 }, range);
+      } else {
+        const range = normalizeRange({
+          startRow: sel.anchorRow,
+          startCol: sel.anchorCol,
+          endRow: hit.row,
+          endCol: hit.col,
+        });
+        onSelect({ row: sel.anchorRow, col: sel.anchorCol }, range);
+      }
+    };
+
+    const onWindowUp = () => {
+      if (fillDragRef.current) {
+        const src = fillDragRef.current.source;
+        fillDragRef.current = null;
+        setFillPreview((prev) => {
+          if (
+            prev &&
+            (prev.startRow !== src.startRow ||
+              prev.endRow !== src.endRow ||
+              prev.startCol !== src.startCol ||
+              prev.endCol !== src.endCol)
+          ) {
+            onFillRange(src, prev);
+          }
+          return null;
+        });
+      }
+      if (selectingRef.current) {
+        const wasFormula = selectingRef.current.mode === 'formulaRef';
+        selectingRef.current = null;
+        if (wasFormula) onFinalizeFormulaRefDrag();
+      }
+    };
+
+    window.addEventListener('mousemove', onWindowMove);
+    window.addEventListener('mouseup', onWindowUp);
+    return () => {
+      window.removeEventListener('mousemove', onWindowMove);
+      window.removeEventListener('mouseup', onWindowUp);
+    };
+  }, [getCellFromPointer, onSelect, onFillRange, onInsertOrReplaceFormulaRef, onFinalizeFormulaRefDrag, rowCount, colCount]);
+
+  // Column / row header drag-resize handlers (pointer capture)
+  const startColResize = (e: ReactPointerEvent<HTMLDivElement>, colIdx: number) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startSizePx = colLayout.offsets[colIdx + 1] - colLayout.offsets[colIdx];
+    const isFullColSel =
+      normSelection.startRow === 0 &&
+      normSelection.endRow >= rowCount - 1 &&
+      colIdx >= normSelection.startCol &&
+      colIdx <= normSelection.endCol;
+    const targetIndices: number[] = [];
+    if (isFullColSel) {
+      for (let c = normSelection.startCol; c <= normSelection.endCol; c += 1) {
+        targetIndices.push(c);
+      }
+    } else {
+      targetIndices.push(colIdx);
+    }
+
+    const hostRect = containerRef.current?.getBoundingClientRect();
+    const scrollLeft = colIdx < frozenCols ? 0 : viewport.scrollLeft;
+    const guideBase = rowHeaderW + colLayout.offsets[colIdx + 1] - scrollLeft;
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setResizeDrag({
+      axis: 'col',
+      index: colIdx,
+      startClient: e.clientX,
+      startSizePx,
+      currentSizePx: startSizePx,
+      guideOffsetPx: guideBase,
+      tooltipX: e.clientX - (hostRect?.left ?? 0) + 10,
+      tooltipY: e.clientY - (hostRect?.top ?? 0) + 14,
+      targetIndices,
+    });
+  };
+
+  const startRowResize = (e: ReactPointerEvent<HTMLDivElement>, rowIdx: number) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startSizePx = rowLayout.offsets[rowIdx + 1] - rowLayout.offsets[rowIdx];
+    const isFullRowSel =
+      normSelection.startCol === 0 &&
+      normSelection.endCol >= colCount - 1 &&
+      rowIdx >= normSelection.startRow &&
+      rowIdx <= normSelection.endRow;
+    const targetIndices: number[] = [];
+    if (isFullRowSel) {
+      for (let r = normSelection.startRow; r <= normSelection.endRow; r += 1) {
+        targetIndices.push(r);
+      }
+    } else {
+      targetIndices.push(rowIdx);
+    }
+
+    const hostRect = containerRef.current?.getBoundingClientRect();
+    const scrollTop = rowIdx < frozenRows ? 0 : viewport.scrollTop;
+    const guideBase = colHeaderH + rowLayout.offsets[rowIdx + 1] - scrollTop;
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setResizeDrag({
+      axis: 'row',
+      index: rowIdx,
+      startClient: e.clientY,
+      startSizePx,
+      currentSizePx: startSizePx,
+      guideOffsetPx: guideBase,
+      tooltipX: e.clientX - (hostRect?.left ?? 0) + 14,
+      tooltipY: e.clientY - (hostRect?.top ?? 0) + 10,
+      targetIndices,
+    });
+  };
+
+  const handleResizeMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizeDrag) return;
+    e.stopPropagation();
+    const hostRect = containerRef.current?.getBoundingClientRect();
+    if (resizeDrag.axis === 'col') {
+      const delta = e.clientX - resizeDrag.startClient;
+      const nextPx = Math.max(MIN_COL_WIDTH_PX, Math.min(MAX_COL_WIDTH_PX, Math.round(resizeDrag.startSizePx + delta)));
+      const scrollLeft = resizeDrag.index < frozenCols ? 0 : viewport.scrollLeft;
+      const guideOffsetPx =
+        rowHeaderW + colLayout.offsets[resizeDrag.index] + nextPx - scrollLeft;
+      setResizeDrag((prev) =>
+        prev
+          ? {
+              ...prev,
+              currentSizePx: nextPx,
+              guideOffsetPx,
+              tooltipX: e.clientX - (hostRect?.left ?? 0) + 10,
+              tooltipY: e.clientY - (hostRect?.top ?? 0) + 14,
+            }
+          : null,
+      );
+    } else {
+      const delta = e.clientY - resizeDrag.startClient;
+      const nextPx = Math.max(MIN_ROW_HEIGHT_PX, Math.min(MAX_ROW_HEIGHT_PX, Math.round(resizeDrag.startSizePx + delta)));
+      const scrollTop = resizeDrag.index < frozenRows ? 0 : viewport.scrollTop;
+      const guideOffsetPx =
+        colHeaderH + rowLayout.offsets[resizeDrag.index] + nextPx - scrollTop;
+      setResizeDrag((prev) =>
+        prev
+          ? {
+              ...prev,
+              currentSizePx: nextPx,
+              guideOffsetPx,
+              tooltipX: e.clientX - (hostRect?.left ?? 0) + 14,
+              tooltipY: e.clientY - (hostRect?.top ?? 0) + 10,
+            }
+          : null,
+      );
+    }
+  };
+
+  const finishResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizeDrag) return;
+    e.stopPropagation();
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if capture was already released
+    }
+    const drag = resizeDrag;
+    setResizeDrag(null);
+    if (drag.currentSizePx === drag.startSizePx) return;
+    if (drag.axis === 'col') {
+      onSetColWidth(drag.targetIndices, pxToColWidthUnits(drag.currentSizePx, zoom));
+    } else {
+      onSetRowHeight(drag.targetIndices, pxToRowHeightPt(drag.currentSizePx, zoom));
+    }
+  };
+
+  const handleColHeaderMouseDown = (e: ReactMouseEvent, colIdx: number) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    focusGrid();
+    if (e.shiftKey) {
+      onSelect(activeCell, {
+        startRow: 0,
+        startCol: activeCell.col,
+        endRow: rowCount - 1,
+        endCol: colIdx,
+      });
+    } else {
+      onSelect(
+        { row: 0, col: colIdx },
+        { startRow: 0, startCol: colIdx, endRow: rowCount - 1, endCol: colIdx },
+      );
+    }
+    selectingRef.current = {
+      mode: 'cols',
+      anchorRow: 0,
+      anchorCol: e.shiftKey ? activeCell.col : colIdx,
+    };
+  };
+
+  const handleRowHeaderMouseDown = (e: ReactMouseEvent, rowIdx: number) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    focusGrid();
+    if (e.shiftKey) {
+      onSelect(activeCell, {
+        startRow: activeCell.row,
+        startCol: 0,
+        endRow: rowIdx,
+        endCol: colCount - 1,
+      });
+    } else {
+      onSelect(
+        { row: rowIdx, col: 0 },
+        { startRow: rowIdx, startCol: 0, endRow: rowIdx, endCol: colCount - 1 },
+      );
+    }
+    selectingRef.current = {
+      mode: 'rows',
+      anchorRow: e.shiftKey ? activeCell.row : rowIdx,
+      anchorCol: 0,
+    };
+  };
+
+  const handleCellMouseDown = (e: ReactMouseEvent, rowIdx: number, colIdx: number) => {
+    if (e.button !== 0) return;
+    const origin = resolveCellToMergeOrigin(rowIdx, colIdx, mergeLookup);
+
+    // Click-to-insert formula reference mode
+    if (isEditing && draft.startsWith('=') && canInsertCellRefAtCursor(draft, caretPos)) {
+      e.preventDefault();
+      const range: SRangeRef = {
+        startRow: origin.row,
+        startCol: origin.col,
+        endRow: origin.row,
+        endCol: origin.col,
+      };
+      onInsertOrReplaceFormulaRef(range, false);
+      selectingRef.current = {
+        mode: 'formulaRef',
+        anchorRow: origin.row,
+        anchorCol: origin.col,
+      };
+      return;
+    }
+
+    if (isEditing) {
+      onCommitEdit('none');
+    }
+
+    e.preventDefault();
+    focusGrid();
+
+    if (e.shiftKey) {
+      const range = normalizeRange({
+        startRow: activeCell.row,
+        startCol: activeCell.col,
+        endRow: origin.row,
+        endCol: origin.col,
+      });
+      onSelect(activeCell, range);
+      selectingRef.current = {
+        mode: 'cells',
+        anchorRow: activeCell.row,
+        anchorCol: activeCell.col,
+      };
+    } else {
+      const merge = mergeLookup.origins.get(cellKey(origin.row, origin.col));
+      const range: SRangeRef = merge
+        ? {
+            startRow: merge.startRow,
+            startCol: merge.startCol,
+            endRow: merge.endRow,
+            endCol: merge.endCol,
+          }
+        : {
+            startRow: origin.row,
+            startCol: origin.col,
+            endRow: origin.row,
+            endCol: origin.col,
+          };
+      onSelect(origin, range);
+      selectingRef.current = {
+        mode: 'cells',
+        anchorRow: origin.row,
+        anchorCol: origin.col,
+      };
+    }
+  };
+
+  const handleCellDoubleClick = (rowIdx: number, colIdx: number) => {
+    const origin = resolveCellToMergeOrigin(rowIdx, colIdx, mergeLookup);
+    onSelect(origin);
+    onStartCellEdit();
+  };
+
+  const handleFillHandleMouseDown = (e: ReactMouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    fillDragRef.current = { source: normSelection };
+    setFillPreview(normSelection);
+  };
+
+  const handleFillHandleDoubleClick = (e: ReactMouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const target = computeAutoFillDownTarget(worksheet, normSelection);
+    if (target) {
+      onFillRange(normSelection, target);
+    }
+  };
+
+  const writeSystemClipboard = useCallback(
+    (payload: { tsv: string; html: string } | null) => {
+      if (!payload || typeof navigator === 'undefined' || !navigator.clipboard) return;
+      try {
+        if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+          const item = new ClipboardItem({
+            'text/plain': new Blob([payload.tsv], { type: 'text/plain' }),
+            'text/html': new Blob([payload.html], { type: 'text/html' }),
+          });
+          void navigator.clipboard.write([item]).catch(() => {
+            void navigator.clipboard.writeText(payload.tsv).catch(() => {});
+          });
+        } else if (navigator.clipboard.writeText) {
+          void navigator.clipboard.writeText(payload.tsv).catch(() => {});
+        }
+      } catch {
+        // Ignore clipboard permission errors in restricted environments
+      }
+    },
+    [],
+  );
+
+  const handleGridKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    // Ignore events originating from the inline textarea
+    if (e.target === cellEditorRef.current) return;
+
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key;
+    const lower = key.toLowerCase();
+
+    if (mod && !e.shiftKey && lower === 'z') {
+      e.preventDefault();
+      onUndo();
+      return;
+    }
+    if ((mod && !e.shiftKey && lower === 'y') || (mod && e.shiftKey && lower === 'z')) {
+      e.preventDefault();
+      onRedo();
+      return;
+    }
+    if (mod && !e.shiftKey && lower === 'c') {
+      e.preventDefault();
+      writeSystemClipboard(onCopy(false));
+      return;
+    }
+    if (mod && !e.shiftKey && lower === 'x') {
+      e.preventDefault();
+      writeSystemClipboard(onCopy(true));
+      return;
+    }
+    if (mod && !e.shiftKey && lower === 'v') {
+      // Allow native `paste` event to fire so HTML/TSV from external apps is captured.
+      // If clipboard API isn't firing paste (e.g., synthetic tests), fallback via onPaste.
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function') {
+        return;
+      }
+      e.preventDefault();
+      onPaste();
+      return;
+    }
+    if (mod && !e.shiftKey && lower === 'a') {
+      e.preventDefault();
+      const bounds = getWorksheetUsedBounds(worksheet);
+      if (bounds.maxRow >= 0 && bounds.maxCol >= 0) {
+        const isAlreadyUsed =
+          normSelection.startRow === 0 &&
+          normSelection.startCol === 0 &&
+          normSelection.endRow === bounds.maxRow &&
+          normSelection.endCol === bounds.maxCol;
+        if (!isAlreadyUsed) {
+          onSelect(activeCell, {
+            startRow: 0,
+            startCol: 0,
+            endRow: bounds.maxRow,
+            endCol: bounds.maxCol,
+          });
+          return;
+        }
+      }
+      onSelect(activeCell, {
+        startRow: 0,
+        startCol: 0,
+        endRow: rowCount - 1,
+        endCol: colCount - 1,
+      });
+      return;
+    }
+
+    if (key === 'Escape') {
+      if (isEditing) {
+        e.preventDefault();
+        onCancelEdit();
+      } else if (clipboard) {
+        e.preventDefault();
+        onClearClipboard();
+      }
+      return;
+    }
+
+    if (key === 'F2' && !mod && !e.shiftKey) {
+      e.preventDefault();
+      onStartCellEdit();
+      return;
+    }
+
+    if (key === 'Delete' || key === 'Backspace') {
+      e.preventDefault();
+      onClearRange(normSelection);
+      return;
+    }
+
+    const moveSelection = (nextRow: number, nextCol: number, extend: boolean) => {
+      const origin = resolveCellToMergeOrigin(
+        Math.max(0, Math.min(rowCount - 1, nextRow)),
+        Math.max(0, Math.min(colCount - 1, nextCol)),
+        mergeLookup,
+      );
+      if (extend) {
+        const range = normalizeRange({
+          startRow: activeCell.row,
+          startCol: activeCell.col,
+          endRow: origin.row,
+          endCol: origin.col,
+        });
+        onSelect(activeCell, range);
+      } else {
+        const merge = mergeLookup.origins.get(cellKey(origin.row, origin.col));
+        onSelect(
+          origin,
+          merge
+            ? {
+                startRow: merge.startRow,
+                startCol: merge.startCol,
+                endRow: merge.endRow,
+                endCol: merge.endCol,
+              }
+            : undefined,
+        );
+      }
+      scrollToCell(origin.row, origin.col);
+    };
+
+    const currentFocusRow = e.shiftKey
+      ? activeCell.row === normSelection.startRow
+        ? normSelection.endRow
+        : normSelection.startRow
+      : activeCell.row;
+    const currentFocusCol = e.shiftKey
+      ? activeCell.col === normSelection.startCol
+        ? normSelection.endCol
+        : normSelection.startCol
+      : activeCell.col;
+
+    if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'ArrowLeft' || key === 'ArrowRight') {
+      e.preventDefault();
+      const dR = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0;
+      const dC = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
+      if (mod) {
+        const target = computeJumpTarget(
+          worksheet,
+          { row: currentFocusRow, col: currentFocusCol },
+          dR,
+          dC,
+          rowCount - 1,
+          colCount - 1,
+        );
+        moveSelection(target.row, target.col, e.shiftKey);
+      } else {
+        moveSelection(currentFocusRow + dR, currentFocusCol + dC, e.shiftKey);
+      }
+      return;
+    }
+
+    if (key === 'Tab') {
+      e.preventDefault();
+      moveSelection(activeCell.row, activeCell.col + (e.shiftKey ? -1 : 1), false);
+      return;
+    }
+    if (key === 'Enter') {
+      e.preventDefault();
+      moveSelection(activeCell.row + (e.shiftKey ? -1 : 1), activeCell.col, false);
+      return;
+    }
+    if (key === 'Home') {
+      e.preventDefault();
+      if (mod) moveSelection(0, 0, e.shiftKey);
+      else moveSelection(activeCell.row, 0, e.shiftKey);
+      return;
+    }
+    if (key === 'PageDown' || key === 'PageUp') {
+      e.preventDefault();
+      const pageStep = Math.max(5, Math.floor((viewport.height - topBandH) / 22));
+      moveSelection(activeCell.row + (key === 'PageDown' ? pageStep : -pageStep), activeCell.col, e.shiftKey);
+      return;
+    }
+
+    // Printable single character starts inline edit immediately
+    if (!mod && !e.altKey && key.length === 1) {
+      e.preventDefault();
+      onStartCellEdit(key, 1);
+    }
+  };
+
+  const renderCell = (
+    rowIdx: number,
+    colIdx: number,
+    topPx: number,
+    leftPx: number,
+  ) => {
+    const key = cellKey(rowIdx, colIdx);
+    if (mergeLookup.coveredToOrigin.has(key)) return null;
+
+    const merge: SMergedRange | undefined = mergeLookup.origins.get(key);
+    const widthPx = merge
+      ? colLayout.offsets[merge.endCol + 1] - colLayout.offsets[merge.startCol]
+      : colLayout.offsets[colIdx + 1] - colLayout.offsets[colIdx];
+    const heightPx = merge
+      ? rowLayout.offsets[merge.endRow + 1] - rowLayout.offsets[merge.startRow]
+      : rowLayout.offsets[rowIdx + 1] - rowLayout.offsets[rowIdx];
+    if (widthPx <= 0 || heightPx <= 0) return null;
+
+    const cell = worksheet.cells[key];
+    const style = cell?.styleId
+      ? workbook.styles[cell.styleId] ?? DEFAULT_CELL_STYLE
+      : undefined;
+    const formatted = formatCellValueWithStyle(cell, workbook.styles, {
+      date1904: workbook.date1904,
+    });
+    const inlineStyle = buildCellStyleCss(style, zoom);
+
+    if (!inlineStyle.textAlign) {
+      if (cell?.type === 'number') inlineStyle.textAlign = 'right';
+      else if (cell?.type === 'boolean' || cell?.type === 'error') inlineStyle.textAlign = 'center';
+    }
+    if (formatted.color) inlineStyle.color = formatted.color;
+    if (cell?.type === 'error') inlineStyle.color = '#A4262C';
+
+    const justifyContent =
+      inlineStyle.textAlign === 'right'
+        ? 'flex-end'
+        : inlineStyle.textAlign === 'center'
+          ? 'center'
+          : 'flex-start';
+
+    const tooltip = cell?.formula
+      ? `${formatA1(rowIdx, colIdx)}: =${cell.formula}`
+      : cell?.spilledFrom
+        ? `${formatA1(rowIdx, colIdx)} (spilled from ${cell.spilledFrom})`
+        : cell?.comment;
+
+    const isSelected = isCellInRange(rowIdx, colIdx, normSelection);
+    const isActive = activeCell.row === rowIdx && activeCell.col === colIdx;
+
+    return (
+      <div
+        key={key}
+        role="gridcell"
+        data-cell={formatA1(rowIdx, colIdx)}
+        title={tooltip}
+        onMouseDown={(e) => handleCellMouseDown(e, rowIdx, colIdx)}
+        onDoubleClick={() => handleCellDoubleClick(rowIdx, colIdx)}
+        className={`absolute flex overflow-hidden px-1.5 text-[11px] leading-tight text-[#323130] ${
+          showGridlines ? 'border-r border-b border-[#E1DFDD]' : ''
+        } ${
+          cell?.spilledFrom && !inlineStyle.backgroundColor ? 'bg-[#F8FCFA]' : !inlineStyle.backgroundColor ? 'bg-white' : ''
+        }`}
+        style={{
+          top: topPx,
+          left: leftPx,
+          width: widthPx,
+          height: heightPx,
+          alignItems: inlineStyle.alignItems ?? 'center',
+          justifyContent,
+          fontSize: inlineStyle.fontSize ?? `${Math.round(11 * zoom)}px`,
+          ...inlineStyle,
+          backgroundColor:
+            inlineStyle.backgroundColor ??
+            (isSelected && !isActive ? '#EEF6F1' : cell?.spilledFrom ? '#F8FCFA' : '#FFFFFF'),
+        }}
+      >
+        <span
+          className={`w-full ${
+            style?.alignment?.wrapText ? 'whitespace-pre-wrap break-words' : 'truncate whitespace-nowrap'
+          }`}
+        >
+          {formatted.text}
+        </span>
+      </div>
+    );
+  };
+
+  const renderRangeHighlightBox = (
+    range: SRangeRef,
+    originTop: number,
+    originLeft: number,
+    borderStyle: CSSProperties,
+    key: string,
+  ) => {
+    const r = getCellRect(range.startRow, range.startCol, range.endRow, range.endCol);
+    if (r.w <= 0 || r.h <= 0) return null;
+    return (
+      <div
+        key={key}
+        className="pointer-events-none absolute box-border"
+        style={{
+          top: originTop + r.y,
+          left: originLeft + r.x,
+          width: r.w,
+          height: r.h,
+          ...borderStyle,
+        }}
+      />
+    );
+  };
+
+  const renderOverlays = (originTop: number, originLeft: number, allowFillHandle: boolean) => {
+    const selRect = getCellRect(
+      normSelection.startRow,
+      normSelection.startCol,
+      normSelection.endRow,
+      normSelection.endCol,
+    );
+    const activeMerge = mergeLookup.origins.get(cellKey(activeCell.row, activeCell.col));
+    const actRect = activeMerge
+      ? getCellRect(activeMerge.startRow, activeMerge.startCol, activeMerge.endRow, activeMerge.endCol)
+      : getCellRect(activeCell.row, activeCell.col, activeCell.row, activeCell.col);
+
+    const isSameSheetClipboard =
+      clipboard !== null &&
+      clipboard.sourceWorkbookId === workbookId &&
+      clipboard.sourceSheetId === worksheet.id;
+
+    return (
+      <>
+        {/* Formula reference highlights */}
+        {formulaHighlights.map((span, idx) =>
+          renderRangeHighlightBox(
+            span.range,
+            originTop,
+            originLeft,
+            {
+              border: `2px dashed ${span.color}`,
+              backgroundColor: `${span.color}18`,
+              zIndex: 12,
+            },
+            `fref-${idx}-${span.start}`,
+          ),
+        )}
+
+        {/* Marching ants clipboard border */}
+        {isSameSheetClipboard &&
+          clipboard &&
+          (() => {
+            const cr = getCellRect(
+              clipboard.sourceRange.startRow,
+              clipboard.sourceRange.startCol,
+              clipboard.sourceRange.endRow,
+              clipboard.sourceRange.endCol,
+            );
+            return (
+              <svg
+                className="pointer-events-none absolute"
+                style={{
+                  top: originTop + cr.y,
+                  left: originLeft + cr.x,
+                  width: cr.w,
+                  height: cr.h,
+                  zIndex: 14,
+                  overflow: 'visible',
+                }}
+              >
+                <rect
+                  x={1}
+                  y={1}
+                  width={Math.max(0, cr.w - 2)}
+                  height={Math.max(0, cr.h - 2)}
+                  fill="none"
+                  stroke="#217346"
+                  strokeWidth={2}
+                  strokeDasharray="5 4"
+                  style={{ animation: 'tdp-marching-ants 0.6s linear infinite' }}
+                />
+              </svg>
+            );
+          })()}
+
+        {/* Fill preview border */}
+        {fillPreview &&
+          renderRangeHighlightBox(
+            fillPreview,
+            originTop,
+            originLeft,
+            {
+              border: '2px dashed #217346',
+              backgroundColor: 'rgba(33,115,70,0.06)',
+              zIndex: 15,
+            },
+            'fill-preview',
+          )}
+
+        {/* Selection range frame */}
+        <div
+          className="pointer-events-none absolute box-border"
+          style={{
+            top: originTop + selRect.y,
+            left: originLeft + selRect.x,
+            width: selRect.w,
+            height: selRect.h,
+            border: '2px solid #217346',
+            backgroundColor:
+              selRect.w > actRect.w || selRect.h > actRect.h
+                ? 'rgba(33,115,70,0.07)'
+                : 'transparent',
+            zIndex: 16,
+          }}
+        />
+
+        {/* Active cell outline inside multi-cell selection */}
+        {(selRect.w > actRect.w || selRect.h > actRect.h) && (
+          <div
+            className="pointer-events-none absolute box-border"
+            style={{
+              top: originTop + actRect.y,
+              left: originLeft + actRect.x,
+              width: actRect.w,
+              height: actRect.h,
+              boxShadow: 'inset 0 0 0 1px #217346',
+              zIndex: 16,
+            }}
+          />
+        )}
+
+        {/* Fill handle square at bottom-right of selection */}
+        {allowFillHandle && !isEditing && (
+          <div
+            data-testid="sheet-fill-handle"
+            title="Drag to fill series, double-click to fill down"
+            onMouseDown={handleFillHandleMouseDown}
+            onDoubleClick={handleFillHandleDoubleClick}
+            className="absolute box-border cursor-crosshair border border-white bg-[#217346]"
+            style={{
+              top: originTop + selRect.y + selRect.h - 4,
+              left: originLeft + selRect.x + selRect.w - 4,
+              width: 8,
+              height: 8,
+              zIndex: 18,
+            }}
+          />
+        )}
+
+        {/* Inline cell editor */}
+        {isEditing && editSource === 'cell' && (
+          <div
+            className="absolute"
+            style={{
+              top: originTop + actRect.y,
+              left: originLeft + actRect.x,
+              minWidth: actRect.w,
+              minHeight: actRect.h,
+              zIndex: 25,
+            }}
+          >
+            <textarea
+              ref={cellEditorRef}
+              data-testid="sheet-cell-editor"
+              aria-label={`Edit cell ${formatA1(activeCell.row, activeCell.col)}`}
+              spellCheck={false}
+              value={draft}
+              onChange={(e) => {
+                setCellAcDismissedFor(null);
+                onDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length);
+              }}
+              onSelect={(e) => {
+                onCaretChange(e.currentTarget.selectionStart ?? draft.length);
+              }}
+              onKeyDown={(e) => {
+                if (cellAcMatches.length > 0) {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setCellAcIdx((prev) => (prev + 1) % cellAcMatches.length);
+                    return;
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setCellAcIdx((prev) => (prev - 1 + cellAcMatches.length) % cellAcMatches.length);
+                    return;
+                  }
+                  if (e.key === 'Tab') {
+                    e.preventDefault();
+                    acceptCellAutocomplete(cellAcMatches[cellAcIdx] ?? cellAcMatches[0]);
+                    return;
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (cellFnToken) {
+                      setCellAcDismissedFor(`${cellFnToken.start}:${cellFnToken.prefix}`);
+                    }
+                    return;
+                  }
+                }
+
+                if (e.key === 'Enter' && !e.altKey) {
+                  e.preventDefault();
+                  onCommitEdit(e.shiftKey ? 'up' : 'down');
+                  focusGrid();
+                } else if (e.key === 'Tab') {
+                  e.preventDefault();
+                  onCommitEdit(e.shiftKey ? 'left' : 'right');
+                  focusGrid();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  onCancelEdit();
+                  focusGrid();
+                }
+              }}
+              onBlur={() => {
+                // Only commit on blur if we aren't actively clicking to insert a formula reference
+                if (selectingRef.current?.mode === 'formulaRef') return;
+                if (isEditing && editSource === 'cell') {
+                  onCommitEdit('none');
+                }
+              }}
+              className="block resize-none border-2 border-[#217346] bg-white px-1 py-0.5 font-mono text-[11px] leading-tight text-[#201F1E] shadow-md outline-none"
+              style={{
+                width: Math.max(actRect.w, Math.min(360, draft.length * 7 + 28)),
+                height: Math.max(actRect.h, 22),
+              }}
+            />
+
+            {cellAcMatches.length > 0 && (
+              <div className="absolute top-full left-0 z-50 mt-0.5 w-[280px] overflow-hidden rounded border border-[#C8C6C4] bg-white shadow-lg">
+                <div className="max-h-[180px] overflow-y-auto py-0.5">
+                  {cellAcMatches.map((entry, idx) => (
+                    <button
+                      key={entry.name}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        acceptCellAutocomplete(entry);
+                      }}
+                      onMouseEnter={() => setCellAcIdx(idx)}
+                      className={`flex w-full items-center justify-between gap-2 px-2 py-1 text-left font-mono text-[10.5px] ${
+                        idx === cellAcIdx
+                          ? 'bg-[#E7F2EB] font-semibold text-[#185A36]'
+                          : 'text-[#201F1E] hover:bg-[#F3F2F1]'
+                      }`}
+                    >
+                      <span className="truncate">{entry.signature}</span>
+                      <span className="shrink-0 text-[9px] font-sans text-[#605E5C]">
+                        {entry.category}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </>
+    );
+  };
+
+  const renderColHeaderCell = (colIdx: number, leftPx: number) => {
+    const w = colLayout.offsets[colIdx + 1] - colLayout.offsets[colIdx];
+    if (w <= 0) return null;
+    const isHighlighted = colIdx >= normSelection.startCol && colIdx <= normSelection.endCol;
+    return (
+      <div
+        key={`ch-${colIdx}`}
+        data-col-header={colIdx}
+        onMouseDown={(e) => handleColHeaderMouseDown(e, colIdx)}
+        className={`pointer-events-auto absolute top-0 flex items-center justify-center border-r border-b border-[#C8C6C4] text-[11px] font-medium ${
+          isHighlighted
+            ? 'bg-[#D7ECE0] font-semibold text-[#185A36]'
+            : 'bg-[#F3F2F1] text-[#323130] hover:bg-[#E8E6E4]'
+        }`}
+        style={{ left: leftPx, width: w, height: colHeaderH }}
+      >
+        <span>{colToLetter(colIdx)}</span>
+        <div
+          data-col-resize={colIdx}
+          title="Drag to resize column, double-click to auto-fit"
+          onPointerDown={(e) => startColResize(e, colIdx)}
+          onPointerMove={handleResizeMove}
+          onPointerUp={finishResize}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            const isFullColSel =
+              normSelection.startRow === 0 &&
+              normSelection.endRow >= rowCount - 1 &&
+              colIdx >= normSelection.startCol &&
+              colIdx <= normSelection.endCol;
+            const cols: number[] = [];
+            if (isFullColSel) {
+              for (let c = normSelection.startCol; c <= normSelection.endCol; c += 1) cols.push(c);
+            } else {
+              cols.push(colIdx);
+            }
+            onAutoFitColumns(cols);
+          }}
+          className="absolute top-0 -right-[3px] bottom-0 z-10 w-[6px] cursor-col-resize hover:bg-[#217346]/40"
+        />
+      </div>
+    );
+  };
+
+  const renderRowHeaderCell = (rowIdx: number, topPx: number) => {
+    const h = rowLayout.offsets[rowIdx + 1] - rowLayout.offsets[rowIdx];
+    if (h <= 0) return null;
+    const isHighlighted = rowIdx >= normSelection.startRow && rowIdx <= normSelection.endRow;
+    return (
+      <div
+        key={`rh-${rowIdx}`}
+        data-row-header={rowIdx}
+        onMouseDown={(e) => handleRowHeaderMouseDown(e, rowIdx)}
+        className={`pointer-events-auto absolute left-0 flex items-center justify-center border-r border-b border-[#C8C6C4] text-[11px] font-medium tabular-nums ${
+          isHighlighted
+            ? 'bg-[#D7ECE0] font-semibold text-[#185A36]'
+            : 'bg-[#F3F2F1] text-[#323130] hover:bg-[#E8E6E4]'
+        }`}
+        style={{ top: topPx, width: rowHeaderW, height: h }}
+      >
+        <span>{rowIdx + 1}</span>
+        <div
+          data-row-resize={rowIdx}
+          title="Drag to resize row, double-click to auto-fit"
+          onPointerDown={(e) => startRowResize(e, rowIdx)}
+          onPointerMove={handleResizeMove}
+          onPointerUp={finishResize}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            const isFullRowSel =
+              normSelection.startCol === 0 &&
+              normSelection.endCol >= colCount - 1 &&
+              rowIdx >= normSelection.startRow &&
+              rowIdx <= normSelection.endRow;
+            const rows: number[] = [];
+            if (isFullRowSel) {
+              for (let r = normSelection.startRow; r <= normSelection.endRow; r += 1) rows.push(r);
+            } else {
+              rows.push(rowIdx);
+            }
+            onAutoFitRows(rows);
+          }}
+          className="absolute right-0 -bottom-[3px] left-0 z-10 h-[6px] cursor-row-resize hover:bg-[#217346]/40"
+        />
+      </div>
+    );
+  };
+
+  // Pre-collect visible scrollable indices
+  const visibleRowIndices: number[] = [];
+  for (let r = visRows.start; r <= visRows.end; r += 1) visibleRowIndices.push(r);
+  const visibleColIndices: number[] = [];
+  for (let c = visCols.start; c <= visCols.end; c += 1) visibleColIndices.push(c);
+
+  // Include merged origins that start outside the visible window but span into it
+  const extraVisibleMergeOrigins = useMemo(() => {
+    const seen = new Set<string>();
+    const list: SMergedRange[] = [];
+    for (const m of worksheet.merges) {
+      if (m.endRow < visRows.start && m.endRow >= frozenRows) continue;
+      if (m.startRow > visRows.end) continue;
+      if (m.endCol < visCols.start && m.endCol >= frozenCols) continue;
+      if (m.startCol > visCols.end) continue;
+      if (
+        (m.startRow >= frozenRows && m.startRow < visRows.start) ||
+        (m.startCol >= frozenCols && m.startCol < visCols.start)
+      ) {
+        const k = cellKey(m.startRow, m.startCol);
+        if (!seen.has(k)) {
+          seen.add(k);
+          list.push(m);
+        }
+      }
+    }
+    return list;
+  }, [worksheet.merges, visRows.start, visRows.end, visCols.start, visCols.end, frozenRows, frozenCols]);
+
+  const handlePasteEvent = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (e.target === cellEditorRef.current) return;
+    e.preventDefault();
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    const html = e.clipboardData?.getData('text/html') ?? '';
+    onPaste({ text, html });
+  };
+
+  const activeInMain = activeCell.row >= frozenRows && activeCell.col >= frozenCols;
+  const activeInTop = activeCell.row < frozenRows && activeCell.col >= frozenCols;
+  const activeInLeft = activeCell.row >= frozenRows && activeCell.col < frozenCols;
+  const activeInTopLeft = activeCell.row < frozenRows && activeCell.col < frozenCols;
+
+  return (
+    <div className="relative flex flex-1 overflow-hidden">
+      <style>{`@keyframes tdp-marching-ants { to { stroke-dashoffset: -18; } }`}</style>
+
+      {/* Scrollable Virtualized Host */}
+      <div
+        ref={containerRef}
+        tabIndex={0}
+        role="grid"
+        data-testid="sheet-grid"
+        aria-label={`Worksheet ${worksheet.name}`}
+        onScroll={handleScroll}
+        onKeyDown={handleGridKeyDown}
+        onPaste={handlePasteEvent}
+        className="relative flex-1 overflow-auto bg-white outline-none select-none"
+      >
+        <div style={{ position: 'relative', width: totalW, height: totalH }}>
+          {/* MAIN SCROLLABLE QUADRANT */}
+          <div
+            data-testid="sheet-quadrant-main"
+            className="absolute"
+            style={{
+              top: 0,
+              left: 0,
+              width: totalW,
+              height: totalH,
+              zIndex: 1,
+            }}
+          >
+            {visibleRowIndices.map((r) => {
+              const topPx = colHeaderH + rowLayout.offsets[r];
+              return visibleColIndices.map((c) =>
+                renderCell(r, c, topPx, rowHeaderW + colLayout.offsets[c]),
+              );
+            })}
+            {extraVisibleMergeOrigins
+              .filter((m) => m.startRow >= frozenRows && m.startCol >= frozenCols)
+              .map((m) =>
+                renderCell(
+                  m.startRow,
+                  m.startCol,
+                  colHeaderH + rowLayout.offsets[m.startRow],
+                  rowHeaderW + colLayout.offsets[m.startCol],
+                ),
+              )}
+            {renderOverlays(colHeaderH, rowHeaderW, activeInMain || (!activeInTop && !activeInLeft && !activeInTopLeft))}
+          </div>
+
+          {/* TOP STICKY BAND (Column headers + frozen rows) */}
+          <div
+            className="pointer-events-none"
+            style={{
+              position: 'sticky',
+              top: 0,
+              width: totalW,
+              height: topBandH,
+              zIndex: 30,
+              backgroundColor: 'transparent',
+            }}
+          >
+            {/* Scrollable column headers + frozen row cells */}
+            <div className="pointer-events-auto absolute inset-0 overflow-hidden" style={{ zIndex: 1 }}>
+              {showHeadings &&
+                visibleColIndices.map((c) =>
+                  renderColHeaderCell(c, rowHeaderW + colLayout.offsets[c]),
+                )}
+              {frozenRows > 0 &&
+                Array.from({ length: frozenRows }, (_, r) =>
+                  visibleColIndices.map((c) =>
+                    renderCell(
+                      r,
+                      c,
+                      colHeaderH + rowLayout.offsets[r],
+                      rowHeaderW + colLayout.offsets[c],
+                    ),
+                  ),
+                )}
+              {frozenRows > 0 &&
+                extraVisibleMergeOrigins
+                  .filter((m) => m.startRow < frozenRows && m.startCol >= frozenCols)
+                  .map((m) =>
+                    renderCell(
+                      m.startRow,
+                      m.startCol,
+                      colHeaderH + rowLayout.offsets[m.startRow],
+                      rowHeaderW + colLayout.offsets[m.startCol],
+                    ),
+                  )}
+              {frozenRows > 0 && renderOverlays(colHeaderH, rowHeaderW, activeInTop)}
+              {frozenRows > 0 && (
+                <div
+                  className="pointer-events-none absolute right-0 left-0 bg-[#8A8886]"
+                  style={{ bottom: 0, height: 2, zIndex: 20 }}
+                />
+              )}
+            </div>
+
+            {/* TOP-LEFT STICKY CORNER (Select-All + frozen rows x frozen cols) */}
+            <div
+              className="pointer-events-auto overflow-hidden bg-[#F3F2F1]"
+              style={{
+                position: 'sticky',
+                left: 0,
+                top: 0,
+                width: leftBandW,
+                height: topBandH,
+                zIndex: 40,
+              }}
+            >
+              {showHeadings && (
+                <div
+                  title="Select all"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    focusGrid();
+                    onSelect(
+                      { row: 0, col: 0 },
+                      { startRow: 0, startCol: 0, endRow: rowCount - 1, endCol: colCount - 1 },
+                    );
+                  }}
+                  className="absolute top-0 left-0 flex cursor-pointer items-end justify-end border-r border-b border-[#C8C6C4] bg-[#F3F2F1] p-1 hover:bg-[#E8E6E4]"
+                  style={{ width: rowHeaderW, height: colHeaderH }}
+                >
+                  <svg width="8" height="8" viewBox="0 0 8 8" className="text-[#8A8886]">
+                    <path d="M8 0 L8 8 L0 8 Z" fill="currentColor" />
+                  </svg>
+                </div>
+              )}
+              {showHeadings &&
+                frozenCols > 0 &&
+                Array.from({ length: frozenCols }, (_, c) =>
+                  renderColHeaderCell(c, rowHeaderW + colLayout.offsets[c]),
+                )}
+              {showHeadings &&
+                frozenRows > 0 &&
+                Array.from({ length: frozenRows }, (_, r) =>
+                  renderRowHeaderCell(r, colHeaderH + rowLayout.offsets[r]),
+                )}
+              {frozenRows > 0 &&
+                frozenCols > 0 &&
+                Array.from({ length: frozenRows }, (_, r) =>
+                  Array.from({ length: frozenCols }, (_, c) =>
+                    renderCell(
+                      r,
+                      c,
+                      colHeaderH + rowLayout.offsets[r],
+                      rowHeaderW + colLayout.offsets[c],
+                    ),
+                  ),
+                )}
+              {frozenRows > 0 &&
+                frozenCols > 0 &&
+                renderOverlays(colHeaderH, rowHeaderW, activeInTopLeft)}
+              {frozenRows > 0 && (
+                <div
+                  className="pointer-events-none absolute right-0 left-0 bg-[#8A8886]"
+                  style={{ bottom: 0, height: 2, zIndex: 25 }}
+                />
+              )}
+              {frozenCols > 0 && (
+                <div
+                  className="pointer-events-none absolute top-0 right-0 bottom-0 bg-[#8A8886]"
+                  style={{ width: 2, zIndex: 25 }}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* LEFT STICKY BAND (Row headers + frozen cols for scrollable rows) */}
+          <div
+            className="pointer-events-auto"
+            style={{
+              position: 'sticky',
+              left: 0,
+              width: leftBandW,
+              height: Math.max(0, totalH - topBandH),
+              zIndex: 20,
+              overflow: 'hidden',
+            }}
+          >
+            {showHeadings &&
+              visibleRowIndices.map((r) =>
+                renderRowHeaderCell(r, rowLayout.offsets[r] - frozenH),
+              )}
+            {frozenCols > 0 &&
+              visibleRowIndices.map((r) =>
+                Array.from({ length: frozenCols }, (_, c) =>
+                  renderCell(
+                    r,
+                    c,
+                    rowLayout.offsets[r] - frozenH,
+                    rowHeaderW + colLayout.offsets[c],
+                  ),
+                ),
+              )}
+            {frozenCols > 0 &&
+              extraVisibleMergeOrigins
+                .filter((m) => m.startRow >= frozenRows && m.startCol < frozenCols)
+                .map((m) =>
+                  renderCell(
+                    m.startRow,
+                    m.startCol,
+                    rowLayout.offsets[m.startRow] - frozenH,
+                    rowHeaderW + colLayout.offsets[m.startCol],
+                  ),
+                )}
+            {frozenCols > 0 && renderOverlays(-frozenH, rowHeaderW, activeInLeft)}
+            {frozenCols > 0 && (
+              <div
+                className="pointer-events-none absolute top-0 right-0 bottom-0 bg-[#8A8886]"
+                style={{ width: 2, zIndex: 25 }}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Live Resize Guide & Dimension Readout Tooltip */}
+      {resizeDrag && (
+        <div className="pointer-events-none absolute inset-0 z-50 overflow-hidden">
+          {resizeDrag.axis === 'col' ? (
+            <div
+              className="absolute top-0 bottom-0 w-[2px] bg-[#217346]"
+              style={{ left: resizeDrag.guideOffsetPx }}
+            />
+          ) : (
+            <div
+              className="absolute right-0 left-0 h-[2px] bg-[#217346]"
+              style={{ top: resizeDrag.guideOffsetPx }}
+            />
+          )}
+          <div
+            data-testid="sheet-resize-tooltip"
+            className="absolute rounded border border-[#217346]/40 bg-[#185A36] px-2 py-0.5 text-[10.5px] font-medium whitespace-nowrap text-white shadow"
+            style={{
+              left: Math.min(viewport.width - 140, Math.max(8, resizeDrag.tooltipX)),
+              top: Math.min(viewport.height - 28, Math.max(8, resizeDrag.tooltipY)),
+            }}
+          >
+            {resizeDrag.axis === 'col'
+              ? `Width: ${pxToColWidthUnits(resizeDrag.currentSizePx, zoom).toFixed(1)} (${resizeDrag.currentSizePx} px)`
+              : `Height: ${pxToRowHeightPt(resizeDrag.currentSizePx, zoom).toFixed(1)} pt (${resizeDrag.currentSizePx} px)`}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

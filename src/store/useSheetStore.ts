@@ -4,20 +4,44 @@
  */
 
 import { create } from 'zustand';
-import { cellKey, expandRange } from '@/core/sheets/cellAddress';
+import { cellKey, expandRange, normalizeRange } from '@/core/sheets/cellAddress';
+import {
+  buildPastePatchesFromInternal,
+  buildPastePatchesFromMatrix,
+  parseClipboardHtmlToMatrix,
+  parseClipboardTextToMatrix,
+  serializeSelectionToClipboard,
+  type SheetClipboardPayload,
+} from '@/core/sheets/clipboard';
 import {
   createAddSheetCommand,
+  createBatchColMetaCommand,
+  createBatchRowMetaCommand,
+  createDeleteColsCommand,
+  createDeleteRowsCommand,
   createDeleteSheetCommand,
+  createDuplicateSheetCommand,
+  createInsertColsCommand,
+  createInsertRowsCommand,
   createRenameSheetCommand,
   createReorderSheetCommand,
   createSetCellCommand,
   createSetCellsBatchCommand,
+  createSetFreezePanesCommand,
+  createSetSheetTabColorCommand,
+  createSetStyleCommand,
   SheetCommandStack,
   type CellPatch,
 } from '@/core/sheets/commandStack';
+import { computeDragFillPatches } from '@/core/sheets/fillSeries';
 import { readWorkbookBytes, writeWorkbookBytes } from '@/core/sheets/formats/io';
 import { evaluateWorkbook } from '@/core/sheets/formula/evaluator';
 import {
+  computeAutoFitColWidthUnits,
+  computeAutoFitRowHeightPt,
+} from '@/core/sheets/gridGeometry';
+import {
+  cloneWorksheet,
   createEmptyWorkbook,
   createEmptyWorksheet,
   getNextWorksheetName,
@@ -25,12 +49,33 @@ import {
 } from '@/core/sheets/workbookFactory';
 import type {
   OpenWorkbookSession,
+  SCellRef,
+  SColMeta,
   SheetRibbonTabId,
   SpreadsheetFormat,
   SRangeRef,
+  SRowMeta,
   SWorkbook,
+  SWorksheet,
 } from '@/types/sheets';
 import { clearDocumentFileHandle } from '@/utils/fileSystemAccess';
+
+const DEFAULT_CELL_REF: SCellRef = { row: 0, col: 0 };
+const DEFAULT_SELECTION: SRangeRef = { startRow: 0, startCol: 0, endRow: 0, endCol: 0 };
+
+function makeDuplicateSheetName(baseName: string, sheets: readonly SWorksheet[]): string {
+  const existing = new Set(sheets.map((s) => s.name.toLowerCase()));
+  const cleanBase = baseName.replace(/\s*\(\d+\)$/, '').trim() || 'Sheet';
+  let idx = 2;
+  while (idx < 10_000) {
+    const candidate = `${cleanBase} (${idx})`;
+    if (!existing.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+    idx += 1;
+  }
+  return getNextWorksheetName(sheets);
+}
 
 let workbookSeq = 1;
 let worksheetSeq = 1;
@@ -124,6 +169,9 @@ export interface SheetStoreState {
   showHeadings: boolean;
   zoom: number;
   statusMessage: string | null;
+  activeCell: SCellRef;
+  selection: SRangeRef;
+  clipboard: SheetClipboardPayload | null;
 
   newWorkbook: (fileName?: string) => string;
   openWorkbookBytes: (bytes: Uint8Array, fileName: string) => Promise<string>;
@@ -134,11 +182,28 @@ export interface SheetStoreState {
   requestCloseWorkbook: (id: string) => void;
   setActiveSheet: (sheetId: string) => void;
   addWorksheet: (name?: string) => string;
+  duplicateWorksheet: (sheetId: string) => string;
   renameWorksheet: (sheetId: string, name: string) => void;
   deleteWorksheet: (sheetId: string) => void;
   reorderWorksheet: (sheetId: string, toIndex: number) => void;
+  setWorksheetTabColor: (sheetId: string, tabColor: string | undefined) => void;
+  setSelection: (active: SCellRef, range?: SRangeRef) => void;
   setCellInput: (row: number, col: number, rawInput: string, sheetId?: string) => void;
+  applyCellPatches: (patches: CellPatch[], label?: string, sheetId?: string) => void;
   clearCellRange: (range: SRangeRef, sheetId?: string) => void;
+  fillRangeFromSource: (sourceRange: SRangeRef, targetRange: SRangeRef, sheetId?: string) => void;
+  copySelection: (cut?: boolean) => { tsv: string; html: string } | null;
+  pasteClipboard: (external?: { text?: string; html?: string }) => void;
+  clearClipboard: () => void;
+  setColWidth: (cols: number | number[], widthUnits: number | undefined, sheetId?: string) => void;
+  setRowHeight: (rows: number | number[], heightPt: number | undefined, sheetId?: string) => void;
+  autoFitColumns: (cols: number[], sheetId?: string) => void;
+  autoFitRows: (rows: number[], sheetId?: string) => void;
+  setFreezePanes: (frozenRows: number, frozenCols: number, sheetId?: string) => void;
+  insertRows: (atRow: number, count?: number, sheetId?: string) => void;
+  deleteRows: (atRow: number, count?: number, sheetId?: string) => void;
+  insertCols: (atCol: number, count?: number, sheetId?: string) => void;
+  deleteCols: (atCol: number, count?: number, sheetId?: string) => void;
   recalculateWorkbook: () => void;
   undo: () => void;
   redo: () => void;
@@ -159,6 +224,9 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   showHeadings: true,
   zoom: 1,
   statusMessage: null,
+  activeCell: DEFAULT_CELL_REF,
+  selection: DEFAULT_SELECTION,
+  clipboard: null,
 
   newWorkbook: (fileName) => {
     const resolvedName = fileName?.trim() || `Book${newBookCounter++}.xlsx`;
@@ -200,6 +268,8 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         activeWorkbookId: id,
         hasOpenWorkbook: true,
         zoom: 1,
+        activeCell: DEFAULT_CELL_REF,
+        selection: DEFAULT_SELECTION,
         statusMessage: `Created "${resolvedName}".`,
       };
     });
@@ -270,6 +340,8 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         zoom: 1,
         showGridlines: activeSheet ? activeSheet.showGridlines : state.showGridlines,
         showHeadings: activeSheet ? activeSheet.showHeadings : state.showHeadings,
+        activeCell: DEFAULT_CELL_REF,
+        selection: DEFAULT_SELECTION,
         statusMessage,
       };
     });
@@ -339,6 +411,8 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       zoom: target.zoom,
       showGridlines: activeSheet ? activeSheet.showGridlines : state.showGridlines,
       showHeadings: activeSheet ? activeSheet.showHeadings : state.showHeadings,
+      activeCell: DEFAULT_CELL_REF,
+      selection: DEFAULT_SELECTION,
     });
   },
 
@@ -350,6 +424,9 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       if (idx < 0) return state;
 
       const remaining = state.openWorkbooks.filter((s) => s.id !== id);
+      const nextClipboard =
+        state.clipboard?.sourceWorkbookId === id ? null : state.clipboard;
+
       if (remaining.length === 0) {
         return {
           openWorkbooks: [],
@@ -357,12 +434,16 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
           hasOpenWorkbook: false,
           zoom: 1,
           statusMessage: null,
+          activeCell: DEFAULT_CELL_REF,
+          selection: DEFAULT_SELECTION,
+          clipboard: nextClipboard,
         };
       }
 
       if (state.activeWorkbookId !== id) {
         return {
           openWorkbooks: remaining,
+          clipboard: nextClipboard,
         };
       }
 
@@ -373,6 +454,9 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         activeWorkbookId: next.id,
         hasOpenWorkbook: true,
         zoom: next.zoom,
+        activeCell: DEFAULT_CELL_REF,
+        selection: DEFAULT_SELECTION,
+        clipboard: nextClipboard,
       };
     });
   },
@@ -383,17 +467,22 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   },
 
   setActiveSheet: (sheetId) => {
-    set((state) => ({
-      openWorkbooks: state.openWorkbooks.map((s) => {
-        if (s.id !== state.activeWorkbookId) return s;
-        if (!s.workbook.sheets.some((ws) => ws.id === sheetId)) return s;
-        return {
-          ...s,
-          activeSheetId: sheetId,
-          workbook: { ...s.workbook, activeSheetId: sheetId },
-        };
-      }),
-    }));
+    set((state) => {
+      const active = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+      if (!active || !active.workbook.sheets.some((ws) => ws.id === sheetId)) return state;
+      return {
+        activeCell: DEFAULT_CELL_REF,
+        selection: DEFAULT_SELECTION,
+        openWorkbooks: state.openWorkbooks.map((s) => {
+          if (s.id !== state.activeWorkbookId) return s;
+          return {
+            ...s,
+            activeSheetId: sheetId,
+            workbook: { ...s.workbook, activeSheetId: sheetId },
+          };
+        }),
+      };
+    });
   },
 
   addWorksheet: (name) => {
@@ -445,6 +534,411 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         if (fromIndex === bounded) return wb;
         return stack.execute(createReorderSheetCommand(fromIndex, bounded), wb);
       }),
+    );
+  },
+
+  duplicateWorksheet: (sheetId) => {
+    const state = get();
+    const active = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!active) return '';
+    const source = active.workbook.sheets.find((ws) => ws.id === sheetId);
+    if (!source) return '';
+
+    const cloned = cloneWorksheet(source);
+    const maxSheetId = active.workbook.sheets.reduce((m, s) => Math.max(m, s.sheetId ?? 0), 0);
+    cloned.id = nextWorksheetId();
+    cloned.sheetId = maxSheetId + 1;
+    cloned.name = makeDuplicateSheetName(source.name, active.workbook.sheets);
+
+    set((curr) => ({
+      activeCell: DEFAULT_CELL_REF,
+      selection: DEFAULT_SELECTION,
+      ...applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => stack.execute(createDuplicateSheetCommand(sheetId, cloned), wb),
+        `Duplicated "${source.name}" as "${cloned.name}".`,
+      ),
+    }));
+
+    return cloned.id;
+  },
+
+  setWorksheetTabColor: (sheetId, tabColor) => {
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const target = wb.sheets.find((ws) => ws.id === sheetId);
+        if (!target || target.tabColor === tabColor) return wb;
+        return stack.execute(createSetSheetTabColorCommand(sheetId, tabColor), wb);
+      }),
+    );
+  },
+
+  setSelection: (active, range) => {
+    const clampedActive: SCellRef = {
+      row: Math.max(0, Math.floor(active.row)),
+      col: Math.max(0, Math.floor(active.col)),
+    };
+    const nextRange: SRangeRef = range
+      ? normalizeRange({
+          startRow: Math.max(0, Math.floor(range.startRow)),
+          startCol: Math.max(0, Math.floor(range.startCol)),
+          endRow: Math.max(0, Math.floor(range.endRow)),
+          endCol: Math.max(0, Math.floor(range.endCol)),
+        })
+      : {
+          startRow: clampedActive.row,
+          startCol: clampedActive.col,
+          endRow: clampedActive.row,
+          endCol: clampedActive.col,
+        };
+    set({ activeCell: clampedActive, selection: nextRange });
+  },
+
+  applyCellPatches: (patches, label = 'Edit Cells', sheetId) => {
+    if (patches.length === 0) return;
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const targetSheetId = sheetId ?? wb.activeSheetId;
+        if (!wb.sheets.some((ws) => ws.id === targetSheetId)) return wb;
+        return stack.execute(createSetCellsBatchCommand(targetSheetId, patches, label), wb);
+      }),
+    );
+  },
+
+  fillRangeFromSource: (sourceRange, targetRange, sheetId) => {
+    const normTarget = normalizeRange(targetRange);
+    set((curr) => {
+      const active = curr.openWorkbooks.find((s) => s.id === curr.activeWorkbookId);
+      if (!active) return curr;
+      const targetSheetId = sheetId ?? active.workbook.activeSheetId;
+      const ws = active.workbook.sheets.find((s) => s.id === targetSheetId);
+      if (!ws) return curr;
+      const patches = computeDragFillPatches(ws, sourceRange, normTarget);
+      if (patches.length === 0) return curr;
+      return {
+        selection: normTarget,
+        ...applyStackMutation(
+          curr.openWorkbooks,
+          curr.activeWorkbookId,
+          (wb, stack) =>
+            stack.execute(createSetCellsBatchCommand(targetSheetId, patches, 'Fill Series'), wb),
+          `Filled ${patches.length} cell${patches.length === 1 ? '' : 's'}.`,
+        ),
+      };
+    });
+  },
+
+  copySelection: (cut = false) => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!session) return null;
+    const ws = session.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!ws) return null;
+    const { tsv, html, payload } = serializeSelectionToClipboard(
+      session.workbook,
+      ws,
+      state.selection,
+      cut ? 'cut' : 'copy',
+    );
+    set({
+      clipboard: payload,
+      statusMessage: cut ? 'Cut selection. Press Ctrl+V to move.' : 'Copied selection.',
+    });
+    return { tsv, html };
+  },
+
+  pasteClipboard: (external) => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!session) return;
+    const ws = session.workbook.sheets.find((s) => s.id === session.activeSheetId);
+    if (!ws) return;
+
+    const cb = state.clipboard;
+    const useInternal =
+      cb !== null &&
+      (!external ||
+        external.text === undefined ||
+        external.text.trim() === '' ||
+        external.text.trim() === cb.tsv.trim());
+
+    if (useInternal && cb) {
+      const result = buildPastePatchesFromInternal(cb, state.selection, ws, session.workbook);
+      const isCutMove = cb.mode === 'cut';
+      const cutSourceSameWb = isCutMove && cb.sourceWorkbookId === session.id;
+      const cutClearPatches: CellPatch[] = [];
+
+      if (cutSourceSameWb) {
+        const destRange = normalizeRange(result.pastedRange);
+        const srcRange = normalizeRange(cb.sourceRange);
+        const sameSheet = cb.sourceSheetId === ws.id;
+        for (const entry of cb.cells) {
+          const sr = srcRange.startRow + entry.rOffset;
+          const sc = srcRange.startCol + entry.cOffset;
+          const overwritten =
+            sameSheet &&
+            sr >= destRange.startRow &&
+            sr <= destRange.endRow &&
+            sc >= destRange.startCol &&
+            sc <= destRange.endCol;
+          if (!overwritten) {
+            cutClearPatches.push({ row: sr, col: sc, cell: undefined });
+          }
+        }
+      }
+
+      const addedStyleList = Object.values(result.addedStyles);
+      const needsTx = addedStyleList.length > 0 || cutClearPatches.length > 0;
+      const label = isCutMove ? 'Move Cells' : 'Paste';
+
+      set((curr) => ({
+        selection: result.pastedRange,
+        activeCell: { row: result.pastedRange.startRow, col: result.pastedRange.startCol },
+        clipboard: isCutMove ? null : curr.clipboard,
+        ...applyStackMutation(
+          curr.openWorkbooks,
+          curr.activeWorkbookId,
+          (wb, stack) => {
+            if (needsTx) {
+              stack.beginTransaction(label);
+              let nextWb = wb;
+              for (const st of addedStyleList) {
+                nextWb = stack.execute(createSetStyleCommand(st, 'Add Pasted Style'), nextWb);
+              }
+              if (cutClearPatches.length > 0) {
+                nextWb = stack.execute(
+                  createSetCellsBatchCommand(cb.sourceSheetId, cutClearPatches, 'Clear Cut Source'),
+                  nextWb,
+                );
+              }
+              nextWb = stack.execute(
+                createSetCellsBatchCommand(ws.id, result.patches, label),
+                nextWb,
+              );
+              stack.commit();
+              return nextWb;
+            }
+            return stack.execute(createSetCellsBatchCommand(ws.id, result.patches, label), wb);
+          },
+          `Pasted ${result.patches.length} cell${result.patches.length === 1 ? '' : 's'}.`,
+        ),
+      }));
+      return;
+    }
+
+    if (!external) return;
+    const matrix =
+      (external.html ? parseClipboardHtmlToMatrix(external.html) : null) ??
+      (external.text ? parseClipboardTextToMatrix(external.text) : []);
+    if (matrix.length === 0) return;
+
+    const { patches, pastedRange } = buildPastePatchesFromMatrix(
+      matrix,
+      { row: state.selection.startRow, col: state.selection.startCol },
+      ws,
+    );
+    if (patches.length === 0) return;
+
+    set((curr) => ({
+      selection: pastedRange,
+      activeCell: { row: pastedRange.startRow, col: pastedRange.startCol },
+      ...applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => stack.execute(createSetCellsBatchCommand(ws.id, patches, 'Paste'), wb),
+        `Pasted ${patches.length} cell${patches.length === 1 ? '' : 's'}.`,
+      ),
+    }));
+  },
+
+  clearClipboard: () => set({ clipboard: null }),
+
+  setColWidth: (cols, widthUnits, sheetId) => {
+    const colList = Array.isArray(cols) ? cols : [cols];
+    if (colList.length === 0) return;
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const targetSheetId = sheetId ?? wb.activeSheetId;
+        const ws = wb.sheets.find((s) => s.id === targetSheetId);
+        if (!ws) return wb;
+        const entries = colList.map((col) => {
+          const prev = ws.colMeta[col];
+          if (widthUnits === undefined) {
+            if (!prev) return { col, meta: undefined };
+            const { width: _w, ...rest } = prev;
+            return { col, meta: Object.keys(rest).length > 0 ? rest : undefined };
+          }
+          const nextMeta: SColMeta = { ...(prev ?? {}), width: widthUnits };
+          return { col, meta: nextMeta };
+        });
+        return stack.execute(
+          createBatchColMetaCommand(
+            targetSheetId,
+            entries,
+            colList.length === 1 ? 'Resize Column' : 'Resize Columns',
+          ),
+          wb,
+        );
+      }),
+    );
+  },
+
+  setRowHeight: (rows, heightPt, sheetId) => {
+    const rowList = Array.isArray(rows) ? rows : [rows];
+    if (rowList.length === 0) return;
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const targetSheetId = sheetId ?? wb.activeSheetId;
+        const ws = wb.sheets.find((s) => s.id === targetSheetId);
+        if (!ws) return wb;
+        const entries = rowList.map((row) => {
+          const prev = ws.rowMeta[row];
+          if (heightPt === undefined) {
+            if (!prev) return { row, meta: undefined };
+            const { height: _h, ...rest } = prev;
+            return { row, meta: Object.keys(rest).length > 0 ? rest : undefined };
+          }
+          const nextMeta: SRowMeta = { ...(prev ?? {}), height: heightPt };
+          return { row, meta: nextMeta };
+        });
+        return stack.execute(
+          createBatchRowMetaCommand(
+            targetSheetId,
+            entries,
+            rowList.length === 1 ? 'Resize Row' : 'Resize Rows',
+          ),
+          wb,
+        );
+      }),
+    );
+  },
+
+  autoFitColumns: (cols, sheetId) => {
+    if (cols.length === 0) return;
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const targetSheetId = sheetId ?? wb.activeSheetId;
+        const ws = wb.sheets.find((s) => s.id === targetSheetId);
+        if (!ws) return wb;
+        const entries = cols.map((col) => {
+          const widthUnits = computeAutoFitColWidthUnits(ws, col, wb.styles, {
+            date1904: wb.date1904,
+          });
+          return { col, meta: { ...(ws.colMeta[col] ?? {}), width: widthUnits } };
+        });
+        return stack.execute(
+          createBatchColMetaCommand(
+            targetSheetId,
+            entries,
+            cols.length === 1 ? 'AutoFit Column' : 'AutoFit Columns',
+          ),
+          wb,
+        );
+      }),
+    );
+  },
+
+  autoFitRows: (rows, sheetId) => {
+    if (rows.length === 0) return;
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const targetSheetId = sheetId ?? wb.activeSheetId;
+        const ws = wb.sheets.find((s) => s.id === targetSheetId);
+        if (!ws) return wb;
+        const entries = rows.map((row) => {
+          const heightPt = computeAutoFitRowHeightPt(ws, row, wb.styles, {
+            date1904: wb.date1904,
+          });
+          return { row, meta: { ...(ws.rowMeta[row] ?? {}), height: heightPt } };
+        });
+        return stack.execute(
+          createBatchRowMetaCommand(
+            targetSheetId,
+            entries,
+            rows.length === 1 ? 'AutoFit Row' : 'AutoFit Rows',
+          ),
+          wb,
+        );
+      }),
+    );
+  },
+
+  setFreezePanes: (frozenRows, frozenCols, sheetId) => {
+    const r = Math.max(0, Math.floor(frozenRows));
+    const c = Math.max(0, Math.floor(frozenCols));
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          const ws = wb.sheets.find((s) => s.id === targetSheetId);
+          if (!ws || (ws.frozenRows === r && ws.frozenCols === c)) return wb;
+          return stack.execute(createSetFreezePanesCommand(targetSheetId, r, c), wb);
+        },
+        r === 0 && c === 0 ? 'Unfroze panes.' : `Froze panes (${r} rows, ${c} cols).`,
+      ),
+    );
+  },
+
+  insertRows: (atRow, count = 1, sheetId) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          if (!wb.sheets.some((ws) => ws.id === targetSheetId)) return wb;
+          return stack.execute(createInsertRowsCommand(targetSheetId, atRow, count), wb);
+        },
+        `Inserted ${count} row${count === 1 ? '' : 's'}.`,
+      ),
+    );
+  },
+
+  deleteRows: (atRow, count = 1, sheetId) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          if (!wb.sheets.some((ws) => ws.id === targetSheetId)) return wb;
+          return stack.execute(createDeleteRowsCommand(targetSheetId, atRow, count), wb);
+        },
+        `Deleted ${count} row${count === 1 ? '' : 's'}.`,
+      ),
+    );
+  },
+
+  insertCols: (atCol, count = 1, sheetId) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          if (!wb.sheets.some((ws) => ws.id === targetSheetId)) return wb;
+          return stack.execute(createInsertColsCommand(targetSheetId, atCol, count), wb);
+        },
+        `Inserted ${count} column${count === 1 ? '' : 's'}.`,
+      ),
+    );
+  },
+
+  deleteCols: (atCol, count = 1, sheetId) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targetSheetId = sheetId ?? wb.activeSheetId;
+          if (!wb.sheets.some((ws) => ws.id === targetSheetId)) return wb;
+          return stack.execute(createDeleteColsCommand(targetSheetId, atCol, count), wb);
+        },
+        `Deleted ${count} column${count === 1 ? '' : 's'}.`,
+      ),
     );
   },
 
@@ -585,6 +1079,9 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       showHeadings: true,
       zoom: 1,
       statusMessage: null,
+      activeCell: DEFAULT_CELL_REF,
+      selection: DEFAULT_SELECTION,
+      clipboard: null,
     });
   },
 }));

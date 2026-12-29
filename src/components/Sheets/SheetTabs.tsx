@@ -1,0 +1,361 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  List,
+  MoreHorizontal,
+  Palette,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import type { SWorksheet } from '@/types/sheets';
+
+const TAB_COLOR_SWATCHES = [
+  '#217346',
+  '#107C41',
+  '#0078D4',
+  '#5C2D91',
+  '#D83B01',
+  '#E81123',
+  '#FFB900',
+  '#605E5C',
+];
+
+export interface SheetTabsProps {
+  sheets: SWorksheet[];
+  activeSheetId: string;
+  onSelectSheet: (sheetId: string) => void;
+  onAddSheet: () => void;
+  onRenameSheet: (sheetId: string, nextName: string) => void;
+  onDuplicateSheet: (sheetId: string) => void;
+  onDeleteSheet: (sheetId: string) => void;
+  onReorderSheet: (sheetId: string, toIndex: number) => void;
+  onSetTabColor: (sheetId: string, color: string | undefined) => void;
+}
+
+export function SheetTabs({
+  sheets,
+  activeSheetId,
+  onSelectSheet,
+  onAddSheet,
+  onRenameSheet,
+  onDuplicateSheet,
+  onDeleteSheet,
+  onReorderSheet,
+  onSetTabColor,
+}: SheetTabsProps) {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const [editingSheetId, setEditingSheetId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
+  const [menuSheetId, setMenuSheetId] = useState<string | null>(null);
+  const [showListMenu, setShowListMenu] = useState(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (menuSheetId && menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuSheetId(null);
+      }
+      if (showListMenu && listRef.current && !listRef.current.contains(e.target as Node)) {
+        setShowListMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [menuSheetId, showListMenu]);
+
+  const startRename = (ws: SWorksheet) => {
+    setMenuSheetId(null);
+    setEditingSheetId(ws.id);
+    setEditingName(ws.name);
+  };
+
+  const commitRename = () => {
+    if (editingSheetId && editingName.trim()) {
+      onRenameSheet(editingSheetId, editingName.trim());
+    }
+    setEditingSheetId(null);
+    setEditingName('');
+  };
+
+  const scrollTabs = (delta: number) => {
+    scrollerRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  const activeMenuSheet = sheets.find((s) => s.id === menuSheetId);
+
+  return (
+    <div className="no-print relative flex h-[30px] shrink-0 items-center gap-0.5 border-t border-[#D2D0CE] bg-[#F3F2F1] px-1.5 select-none">
+      {/* Scroll Controls */}
+      <button
+        type="button"
+        title="Scroll tabs left"
+        aria-label="Scroll tabs left"
+        onClick={() => scrollTabs(-140)}
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#605E5C] hover:bg-[#E1DFDD] hover:text-[#201F1E]"
+      >
+        <ChevronLeft className="h-3.5 w-3.5" />
+      </button>
+      <button
+        type="button"
+        title="Scroll tabs right"
+        aria-label="Scroll tabs right"
+        onClick={() => scrollTabs(140)}
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#605E5C] hover:bg-[#E1DFDD] hover:text-[#201F1E]"
+      >
+        <ChevronRight className="h-3.5 w-3.5" />
+      </button>
+
+      {/* Sheet List Dropdown */}
+      <div className="relative" ref={listRef}>
+        <button
+          type="button"
+          title="All sheets"
+          aria-label="All sheets"
+          onClick={() => setShowListMenu((v) => !v)}
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#605E5C] hover:bg-[#E1DFDD] hover:text-[#201F1E]"
+        >
+          <List className="h-3.5 w-3.5" />
+        </button>
+        {showListMenu && (
+          <div className="absolute bottom-[28px] left-0 z-50 min-w-[160px] max-w-[240px] rounded border border-[#C8C6C4] bg-white py-1 shadow-lg">
+            {sheets.map((ws) => (
+              <button
+                key={ws.id}
+                type="button"
+                onClick={() => {
+                  onSelectSheet(ws.id);
+                  setShowListMenu(false);
+                }}
+                className={`flex w-full items-center gap-2 px-2.5 py-1 text-left text-[11px] hover:bg-[#E7F2EB] ${
+                  ws.id === activeSheetId ? 'font-semibold text-[#185A36]' : 'text-[#323130]'
+                }`}
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: ws.tabColor ?? '#C8C6C4' }}
+                />
+                <span className="truncate">{ws.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Add Sheet */}
+      <button
+        type="button"
+        title="Add worksheet"
+        aria-label="Add worksheet"
+        onClick={onAddSheet}
+        className="mx-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#C8C6C4] bg-white text-[#217346] transition-colors hover:border-[#217346] hover:bg-[#E7F2EB]"
+      >
+        <Plus className="h-3 w-3" />
+      </button>
+
+      {/* Tab Strip */}
+      <div
+        ref={scrollerRef}
+        className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto overflow-y-hidden"
+        onDragOver={(e) => {
+          if (!draggingId) return;
+          e.preventDefault();
+        }}
+        onDrop={() => {
+          if (draggingId && dropTargetIdx !== null) {
+            onReorderSheet(draggingId, dropTargetIdx);
+          }
+          setDraggingId(null);
+          setDropTargetIdx(null);
+        }}
+      >
+        {sheets.map((ws, idx) => {
+          const isActive = ws.id === activeSheetId;
+          const isEditing = editingSheetId === ws.id;
+          const showDropBefore = draggingId !== null && dropTargetIdx === idx && draggingId !== ws.id;
+
+          return (
+            <div
+              key={ws.id}
+              draggable={!isEditing}
+              onDragStart={(e) => {
+                setDraggingId(ws.id);
+                setMenuSheetId(null);
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', ws.id);
+              }}
+              onDragOver={(e) => {
+                if (!draggingId || draggingId === ws.id) return;
+                e.preventDefault();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const before = e.clientX < rect.left + rect.width / 2;
+                const target = before ? idx : Math.min(sheets.length - 1, idx + 1);
+                setDropTargetIdx(target);
+              }}
+              onDragEnd={() => {
+                setDraggingId(null);
+                setDropTargetIdx(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (draggingId && draggingId !== ws.id) {
+                  const target = dropTargetIdx ?? idx;
+                  onReorderSheet(draggingId, target);
+                }
+                setDraggingId(null);
+                setDropTargetIdx(null);
+              }}
+              onClick={() => onSelectSheet(ws.id)}
+              onDoubleClick={() => startRename(ws)}
+              className={`group relative flex h-[25px] shrink-0 cursor-pointer items-center gap-1 rounded-b-[2px] border-x border-b px-2.5 text-[11px] transition-colors ${
+                isActive
+                  ? 'border-[#C8C6C4] bg-white font-semibold text-[#185A36]'
+                  : 'border-transparent bg-[#E8E6E4] text-[#323130] hover:bg-[#DFDDDB]'
+              } ${draggingId === ws.id ? 'opacity-50' : ''}`}
+              style={{
+                borderBottomWidth: isActive || ws.tabColor ? '3px' : undefined,
+                borderBottomColor: ws.tabColor ?? (isActive ? '#217346' : undefined),
+              }}
+            >
+              {showDropBefore && (
+                <span className="pointer-events-none absolute top-0 bottom-0 -left-[2px] w-[2px] bg-[#217346]" />
+              )}
+
+              {isEditing ? (
+                <input
+                  autoFocus
+                  type="text"
+                  value={editingName}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => setEditingName(e.target.value)}
+                  onBlur={commitRename}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitRename();
+                    if (e.key === 'Escape') {
+                      setEditingSheetId(null);
+                      setEditingName('');
+                    }
+                  }}
+                  className="h-[18px] w-24 rounded border border-[#217346] bg-white px-1 text-[11px] font-normal text-[#201F1E] outline-none"
+                />
+              ) : (
+                <span className="max-w-[140px] truncate">{ws.name}</span>
+              )}
+
+              {!isEditing && (
+                <button
+                  type="button"
+                  title={`Actions for ${ws.name}`}
+                  aria-label={`Actions for ${ws.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMenuSheetId((prev) => (prev === ws.id ? null : ws.id));
+                  }}
+                  className={`flex h-4 w-4 items-center justify-center rounded-sm text-[#605E5C] transition-opacity hover:bg-[#D2D0CE] hover:text-[#201F1E] ${
+                    menuSheetId === ws.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                  }`}
+                >
+                  <MoreHorizontal className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Tab Actions Menu Popover */}
+      {activeMenuSheet && (
+        <div
+          ref={menuRef}
+          className="absolute bottom-[32px] left-12 z-50 w-[196px] rounded border border-[#C8C6C4] bg-white py-1 text-[11px] text-[#323130] shadow-lg"
+        >
+          <div className="truncate border-b border-[#EDEBE9] px-2.5 py-1 text-[10.5px] font-semibold text-[#605E5C]">
+            {activeMenuSheet.name}
+          </div>
+          <button
+            type="button"
+            onClick={() => startRename(activeMenuSheet)}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[#E7F2EB]"
+          >
+            <Pencil className="h-3.5 w-3.5 text-[#605E5C]" />
+            Rename
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onDuplicateSheet(activeMenuSheet.id);
+              setMenuSheetId(null);
+            }}
+            className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[#E7F2EB]"
+          >
+            <Copy className="h-3.5 w-3.5 text-[#605E5C]" />
+            Duplicate
+          </button>
+
+          <div className="my-1 border-t border-[#EDEBE9]" />
+          <div className="px-2.5 py-1">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium text-[#605E5C]">
+              <Palette className="h-3 w-3" />
+              Tab Color
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {TAB_COLOR_SWATCHES.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  title={color}
+                  aria-label={`Set tab color ${color}`}
+                  onClick={() => {
+                    onSetTabColor(activeMenuSheet.id, color);
+                    setMenuSheetId(null);
+                  }}
+                  className={`h-4 w-4 rounded-sm border transition-transform hover:scale-110 ${
+                    activeMenuSheet.tabColor === color
+                      ? 'border-[#201F1E] ring-1 ring-[#201F1E]'
+                      : 'border-black/15'
+                  }`}
+                  style={{ backgroundColor: color }}
+                />
+              ))}
+              <button
+                type="button"
+                title="No color"
+                onClick={() => {
+                  onSetTabColor(activeMenuSheet.id, undefined);
+                  setMenuSheetId(null);
+                }}
+                className="ml-0.5 rounded border border-[#C8C6C4] px-1.5 py-0.5 text-[9.5px] text-[#605E5C] hover:bg-[#F3F2F1]"
+              >
+                None
+              </button>
+            </div>
+          </div>
+
+          {sheets.length > 1 && (
+            <>
+              <div className="my-1 border-t border-[#EDEBE9]" />
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteSheet(activeMenuSheet.id);
+                  setMenuSheetId(null);
+                }}
+                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[#A4262C] hover:bg-[#FDE7E9]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
