@@ -4,18 +4,38 @@
  */
 
 import { create } from 'zustand';
+import { cellKey, expandRange } from '@/core/sheets/cellAddress';
+import {
+  createAddSheetCommand,
+  createDeleteSheetCommand,
+  createRenameSheetCommand,
+  createReorderSheetCommand,
+  createSetCellCommand,
+  createSetCellsBatchCommand,
+  SheetCommandStack,
+  type CellPatch,
+} from '@/core/sheets/commandStack';
+import { readWorkbookBytes, writeWorkbookBytes } from '@/core/sheets/formats/io';
+import {
+  createEmptyWorkbook,
+  createEmptyWorksheet,
+  getNextWorksheetName,
+  parseUserCellInput,
+} from '@/core/sheets/workbookFactory';
 import type {
   OpenWorkbookSession,
   SheetRibbonTabId,
+  SpreadsheetFormat,
+  SRangeRef,
   SWorkbook,
-  SWorksheet,
 } from '@/types/sheets';
-import { detectWorkbookSourceFormat } from '@/utils/fileClassification';
 import { clearDocumentFileHandle } from '@/utils/fileSystemAccess';
 
 let workbookSeq = 1;
 let worksheetSeq = 1;
 let newBookCounter = 1;
+
+const commandStacks = new Map<string, SheetCommandStack>();
 
 function nextWorkbookId(): string {
   return `wb-${workbookSeq++}`;
@@ -25,36 +45,57 @@ function nextWorksheetId(): string {
   return `ws-${worksheetSeq++}`;
 }
 
+function getOrCreateStack(workbookId: string): SheetCommandStack {
+  let stack = commandStacks.get(workbookId);
+  if (!stack) {
+    stack = new SheetCommandStack({ maxDepth: 100 });
+    commandStacks.set(workbookId, stack);
+  }
+  return stack;
+}
+
+function syncStackMeta(session: OpenWorkbookSession, stack: SheetCommandStack): OpenWorkbookSession {
+  return {
+    ...session,
+    canUndo: stack.canUndo,
+    canRedo: stack.canRedo,
+    undoLabel: stack.undoLabel,
+    redoLabel: stack.redoLabel,
+  };
+}
+
 function clampZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return 1;
   return Math.max(0.25, Math.min(4, Math.round(zoom * 100) / 100));
 }
 
-function createWorksheet(name: string, options?: Partial<SWorksheet>): SWorksheet {
-  return {
-    id: nextWorksheetId(),
-    name,
-    rowCount: options?.rowCount ?? 100,
-    colCount: options?.colCount ?? 26,
-    showGridlines: options?.showGridlines ?? true,
-    showHeadings: options?.showHeadings ?? true,
-    frozenRows: options?.frozenRows ?? 0,
-    frozenCols: options?.frozenCols ?? 0,
-    tabColor: options?.tabColor,
-  };
-}
-
-function getNextSheetName(sheets: readonly SWorksheet[]): string {
-  const existing = new Set(sheets.map((s) => s.name.toLowerCase()));
-  let idx = sheets.length + 1;
-  while (existing.has(`sheet${idx}`)) {
-    idx += 1;
-  }
-  return `Sheet${idx}`;
-}
-
-function getBaseTitle(fileName: string): string {
-  return fileName.replace(/\.[^.]+$/, '').trim() || fileName;
+function applyStackMutation(
+  sessions: OpenWorkbookSession[],
+  workbookId: string,
+  mutator: (workbook: SWorkbook, stack: SheetCommandStack) => SWorkbook,
+  statusMessage?: string | null,
+): { openWorkbooks: OpenWorkbookSession[]; statusMessage?: string | null } {
+  const stack = getOrCreateStack(workbookId);
+  const next = sessions.map((session) => {
+    if (session.id !== workbookId) return session;
+    const nextWorkbook = mutator(session.workbook, stack);
+    if (nextWorkbook === session.workbook) return session;
+    const activeSheetId = nextWorkbook.sheets.some((ws) => ws.id === nextWorkbook.activeSheetId)
+      ? nextWorkbook.activeSheetId
+      : nextWorkbook.sheets[0]?.id ?? '';
+    return syncStackMeta(
+      {
+        ...session,
+        workbook: nextWorkbook,
+        activeSheetId,
+        hasUnsavedChanges: true,
+      },
+      stack,
+    );
+  });
+  return statusMessage === undefined
+    ? { openWorkbooks: next }
+    : { openWorkbooks: next, statusMessage };
 }
 
 export interface SheetStoreState {
@@ -70,6 +111,8 @@ export interface SheetStoreState {
 
   newWorkbook: (fileName?: string) => string;
   openWorkbookBytes: (bytes: Uint8Array, fileName: string) => Promise<string>;
+  saveWorkbookBytes: (format?: SpreadsheetFormat, workbookId?: string) => Promise<Uint8Array>;
+  markWorkbookSaved: (fileName?: string, format?: SpreadsheetFormat) => void;
   switchWorkbook: (id: string) => void;
   closeWorkbook: (id: string) => void;
   requestCloseWorkbook: (id: string) => void;
@@ -77,6 +120,11 @@ export interface SheetStoreState {
   addWorksheet: (name?: string) => string;
   renameWorksheet: (sheetId: string, name: string) => void;
   deleteWorksheet: (sheetId: string) => void;
+  reorderWorksheet: (sheetId: string, toIndex: number) => void;
+  setCellInput: (row: number, col: number, rawInput: string, sheetId?: string) => void;
+  clearCellRange: (range: SRangeRef, sheetId?: string) => void;
+  undo: () => void;
+  redo: () => void;
   setActiveRibbonTab: (tab: SheetRibbonTabId) => void;
   toggleSheetViewOption: (key: 'showFormulaBar' | 'showGridlines' | 'showHeadings') => void;
   setZoom: (zoom: number) => void;
@@ -98,30 +146,31 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   newWorkbook: (fileName) => {
     const resolvedName = fileName?.trim() || `Book${newBookCounter++}.xlsx`;
     const id = nextWorkbookId();
-    const firstSheet = createWorksheet('Sheet1');
-    const now = new Date().toISOString();
-    const workbook: SWorkbook = {
-      id,
-      metadata: {
-        fileName: resolvedName,
-        title: getBaseTitle(resolvedName),
-        createdAt: now,
-        modifiedAt: now,
-        sourceFormat: 'new',
-        hasMacros: false,
+    const workbook = createEmptyWorkbook(resolvedName, 'new', id);
+    const firstSheet = workbook.sheets[0];
+    if (firstSheet) {
+      firstSheet.id = nextWorksheetId();
+      workbook.activeSheetId = firstSheet.id;
+    }
+
+    const stack = new SheetCommandStack({ maxDepth: 100 });
+    commandStacks.set(id, stack);
+
+    const session = syncStackMeta(
+      {
+        id,
+        workbook,
+        activeSheetId: workbook.activeSheetId,
+        zoom: 1,
+        hasUnsavedChanges: false,
+        lastAutoSavedAt: null,
+        canUndo: false,
+        canRedo: false,
+        undoLabel: null,
+        redoLabel: null,
       },
-      sheets: [firstSheet],
-      activeSheetId: firstSheet.id,
-      warnings: [],
-    };
-    const session: OpenWorkbookSession = {
-      id,
-      workbook,
-      activeSheetId: firstSheet.id,
-      zoom: 1,
-      hasUnsavedChanges: false,
-      lastAutoSavedAt: null,
-    };
+      stack,
+    );
 
     set((state) => {
       const synced = state.openWorkbooks.map((s) =>
@@ -140,38 +189,46 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   },
 
   openWorkbookBytes: async (bytes, fileName) => {
-    const sourceFormat = detectWorkbookSourceFormat(fileName);
+    const parsed = await readWorkbookBytes(bytes, fileName);
     const id = nextWorkbookId();
-    const firstSheet = createWorksheet('Sheet1');
-    const now = new Date().toISOString();
-    const stageNotice =
-      `Loaded "${fileName}" (${sourceFormat.toUpperCase()}, ${Math.max(1, Math.round(bytes.byteLength / 1024))} KB). ` +
-      'Full cell, formula, and formatting decoding arrives in Stage 2 (MT2).';
-
     const workbook: SWorkbook = {
+      ...parsed,
       id,
-      metadata: {
-        fileName,
-        title: getBaseTitle(fileName),
-        createdAt: now,
-        modifiedAt: now,
-        sourceFormat,
-        byteSize: bytes.byteLength,
-        hasMacros: sourceFormat === 'xlsm',
-      },
-      sheets: [firstSheet],
-      activeSheetId: firstSheet.id,
-      warnings: [stageNotice],
+      activeSheetId: parsed.sheets.some((ws) => ws.id === parsed.activeSheetId)
+        ? parsed.activeSheetId
+        : parsed.sheets[0]?.id ?? '',
     };
 
-    const session: OpenWorkbookSession = {
-      id,
-      workbook,
-      activeSheetId: firstSheet.id,
-      zoom: 1,
-      hasUnsavedChanges: false,
-      lastAutoSavedAt: null,
-    };
+    const stack = new SheetCommandStack({ maxDepth: 100 });
+    commandStacks.set(id, stack);
+
+    const activeSheet =
+      workbook.sheets.find((ws) => ws.id === workbook.activeSheetId) ?? workbook.sheets[0];
+    const fmtLabel = workbook.metadata.sourceFormat.toUpperCase();
+    const sizeKb = Math.max(1, Math.round(bytes.byteLength / 1024));
+    const macroSuffix = workbook.metadata.hasMacros ? ' (macros preserved, no VBA exec)' : '';
+    const legacySuffix = workbook.metadata.legacyUpgradeRequired
+      ? ' — Save upgrades non-destructively to .xlsx'
+      : '';
+    const statusMessage =
+      `Opened "${fileName}" (${fmtLabel}, ${sizeKb} KB, ${workbook.sheets.length} sheet` +
+      `${workbook.sheets.length === 1 ? '' : 's'})${macroSuffix}${legacySuffix}.`;
+
+    const session = syncStackMeta(
+      {
+        id,
+        workbook,
+        activeSheetId: workbook.activeSheetId,
+        zoom: 1,
+        hasUnsavedChanges: false,
+        lastAutoSavedAt: null,
+        canUndo: false,
+        canRedo: false,
+        undoLabel: null,
+        redoLabel: null,
+      },
+      stack,
+    );
 
     set((state) => {
       const synced = state.openWorkbooks.map((s) =>
@@ -182,11 +239,55 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         activeWorkbookId: id,
         hasOpenWorkbook: true,
         zoom: 1,
-        statusMessage: stageNotice,
+        showGridlines: activeSheet ? activeSheet.showGridlines : state.showGridlines,
+        showHeadings: activeSheet ? activeSheet.showHeadings : state.showHeadings,
+        statusMessage,
       };
     });
 
     return id;
+  },
+
+  saveWorkbookBytes: async (format, workbookId) => {
+    const state = get();
+    const targetId = workbookId ?? state.activeWorkbookId;
+    const session = state.openWorkbooks.find((s) => s.id === targetId);
+    if (!session) {
+      throw new Error('No open workbook to save.');
+    }
+    return writeWorkbookBytes(session.workbook, format);
+  },
+
+  markWorkbookSaved: (fileName, format) => {
+    set((state) => ({
+      openWorkbooks: state.openWorkbooks.map((session) => {
+        if (session.id !== state.activeWorkbookId) return session;
+        const nextFileName = fileName?.trim() || session.workbook.metadata.fileName;
+        const nextFormat = format ?? session.workbook.metadata.sourceFormat;
+        return {
+          ...session,
+          hasUnsavedChanges: false,
+          workbook: {
+            ...session.workbook,
+            metadata: {
+              ...session.workbook.metadata,
+              fileName: nextFileName,
+              modifiedAt: new Date().toISOString(),
+              sourceFormat: nextFormat,
+              legacyUpgradeRequired:
+                nextFormat === 'xls' ? session.workbook.metadata.legacyUpgradeRequired : false,
+              hasMacros:
+                nextFormat === 'xlsx' ||
+                nextFormat === 'ods' ||
+                nextFormat === 'csv' ||
+                nextFormat === 'tsv'
+                  ? false
+                  : session.workbook.metadata.hasMacros,
+            },
+          },
+        };
+      }),
+    }));
   },
 
   switchWorkbook: (id) => {
@@ -198,16 +299,23 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     const synced = state.openWorkbooks.map((s) =>
       s.id === state.activeWorkbookId ? { ...s, zoom: state.zoom } : s,
     );
+    const activeSheet =
+      target.workbook.sheets.find((ws) => ws.id === target.activeSheetId) ??
+      target.workbook.sheets[0];
+
     set({
       openWorkbooks: synced,
       activeWorkbookId: target.id,
       hasOpenWorkbook: true,
       zoom: target.zoom,
+      showGridlines: activeSheet ? activeSheet.showGridlines : state.showGridlines,
+      showHeadings: activeSheet ? activeSheet.showHeadings : state.showHeadings,
     });
   },
 
   closeWorkbook: (id) => {
     clearDocumentFileHandle(id);
+    commandStacks.delete(id);
     set((state) => {
       const idx = state.openWorkbooks.findIndex((s) => s.id === id);
       if (idx < 0) return state;
@@ -264,27 +372,15 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     const active = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
     if (!active) return '';
 
-    const resolvedName = name?.trim() || getNextSheetName(active.workbook.sheets);
-    const sheet = createWorksheet(resolvedName);
+    const resolvedName = name?.trim() || getNextWorksheetName(active.workbook.sheets);
+    const maxSheetId = active.workbook.sheets.reduce((m, s) => Math.max(m, s.sheetId ?? 0), 0);
+    const sheet = createEmptyWorksheet(nextWorksheetId(), resolvedName, maxSheetId + 1);
 
-    set((curr) => ({
-      openWorkbooks: curr.openWorkbooks.map((s) => {
-        if (s.id !== curr.activeWorkbookId) return s;
-        return {
-          ...s,
-          activeSheetId: sheet.id,
-          workbook: {
-            ...s.workbook,
-            sheets: [...s.workbook.sheets, sheet],
-            activeSheetId: sheet.id,
-            metadata: {
-              ...s.workbook.metadata,
-              modifiedAt: new Date().toISOString(),
-            },
-          },
-        };
-      }),
-    }));
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) =>
+        stack.execute(createAddSheetCommand(sheet), wb),
+      ),
+    );
 
     return sheet.id;
   },
@@ -292,55 +388,109 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   renameWorksheet: (sheetId, name) => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    set((state) => ({
-      openWorkbooks: state.openWorkbooks.map((s) => {
-        if (s.id !== state.activeWorkbookId) return s;
-        return {
-          ...s,
-          workbook: {
-            ...s.workbook,
-            sheets: s.workbook.sheets.map((ws) =>
-              ws.id === sheetId ? { ...ws, name: trimmed } : ws,
-            ),
-            metadata: {
-              ...s.workbook.metadata,
-              modifiedAt: new Date().toISOString(),
-            },
-          },
-        };
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const target = wb.sheets.find((ws) => ws.id === sheetId);
+        if (!target || target.name === trimmed) return wb;
+        return stack.execute(createRenameSheetCommand(sheetId, trimmed), wb);
       }),
-    }));
+    );
   },
 
   deleteWorksheet: (sheetId) => {
-    set((state) => ({
-      openWorkbooks: state.openWorkbooks.map((s) => {
-        if (s.id !== state.activeWorkbookId) return s;
-        if (s.workbook.sheets.length <= 1) return s;
-        const idx = s.workbook.sheets.findIndex((ws) => ws.id === sheetId);
-        if (idx < 0) return s;
-
-        const remaining = s.workbook.sheets.filter((ws) => ws.id !== sheetId);
-        const nextActiveId =
-          s.activeSheetId === sheetId
-            ? remaining[Math.min(idx, remaining.length - 1)].id
-            : s.activeSheetId;
-
-        return {
-          ...s,
-          activeSheetId: nextActiveId,
-          workbook: {
-            ...s.workbook,
-            sheets: remaining,
-            activeSheetId: nextActiveId,
-            metadata: {
-              ...s.workbook.metadata,
-              modifiedAt: new Date().toISOString(),
-            },
-          },
-        };
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        if (wb.sheets.length <= 1) return wb;
+        if (!wb.sheets.some((ws) => ws.id === sheetId)) return wb;
+        return stack.execute(createDeleteSheetCommand(sheetId), wb);
       }),
-    }));
+    );
+  },
+
+  reorderWorksheet: (sheetId, toIndex) => {
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const fromIndex = wb.sheets.findIndex((ws) => ws.id === sheetId);
+        if (fromIndex < 0) return wb;
+        const bounded = Math.max(0, Math.min(wb.sheets.length - 1, toIndex));
+        if (fromIndex === bounded) return wb;
+        return stack.execute(createReorderSheetCommand(fromIndex, bounded), wb);
+      }),
+    );
+  },
+
+  setCellInput: (row, col, rawInput, sheetId) => {
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const targetSheetId = sheetId ?? wb.activeSheetId;
+        const sheet = wb.sheets.find((ws) => ws.id === targetSheetId);
+        if (!sheet) return wb;
+        const existing = sheet.cells[cellKey(row, col)];
+        const parsed = parseUserCellInput(rawInput, existing?.styleId);
+        if (
+          !existing &&
+          parsed.type === 'empty' &&
+          parsed.formula === undefined &&
+          !parsed.styleId
+        ) {
+          return wb;
+        }
+        return stack.execute(createSetCellCommand(targetSheetId, row, col, parsed), wb);
+      }),
+    );
+  },
+
+  clearCellRange: (range, sheetId) => {
+    set((curr) =>
+      applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
+        const targetSheetId = sheetId ?? wb.activeSheetId;
+        const sheet = wb.sheets.find((ws) => ws.id === targetSheetId);
+        if (!sheet) return wb;
+        const refs = expandRange(range);
+        const patches: CellPatch[] = [];
+        for (const ref of refs) {
+          const prev = sheet.cells[cellKey(ref.row, ref.col)];
+          if (prev) {
+            patches.push({ row: ref.row, col: ref.col, cell: undefined });
+          }
+        }
+        if (patches.length === 0) return wb;
+        return stack.execute(
+          createSetCellsBatchCommand(targetSheetId, patches, 'Clear cells'),
+          wb,
+        );
+      }),
+    );
+  },
+
+  undo: () => {
+    const state = get();
+    const stack = commandStacks.get(state.activeWorkbookId);
+    if (!stack || !stack.canUndo) return;
+    const label = stack.undoLabel;
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, s) => s.undo(wb).state,
+        label ? `Undid: ${label}` : 'Undid last change.',
+      ),
+    );
+  },
+
+  redo: () => {
+    const state = get();
+    const stack = commandStacks.get(state.activeWorkbookId);
+    if (!stack || !stack.canRedo) return;
+    const label = stack.redoLabel;
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, s) => s.redo(wb).state,
+        label ? `Redid: ${label}` : 'Redid change.',
+      ),
+    );
   },
 
   setActiveRibbonTab: (tab) => set({ activeRibbonTab: tab }),
@@ -366,6 +516,7 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     workbookSeq = 1;
     worksheetSeq = 1;
     newBookCounter = 1;
+    commandStacks.clear();
     set({
       hasOpenWorkbook: false,
       openWorkbooks: [],

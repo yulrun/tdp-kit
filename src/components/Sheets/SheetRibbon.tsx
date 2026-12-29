@@ -54,7 +54,7 @@ function RibbonGroup({
   children: ReactNode;
 }) {
   return (
-    <div className="flex h-full shrink-0 flex-col justify-between border-r border-[#E1DFDD] px-2.5 py-1">
+    <div className="flex h-full shrink-0 flex-col justify-between border-r border-[#E1DFDD] px-2.5">
       <div className="flex flex-1 items-center gap-1">{children}</div>
       <div className="mt-0.5 text-center text-[9.5px] leading-none text-[#605E5C]">
         {label}
@@ -168,7 +168,7 @@ export function SheetRibbon() {
   };
 
   return (
-    <div className="no-print flex shrink-0 flex-col border-b border-[#D2D0CE] bg-[#FAF9F8] select-none">
+    <div className="no-print flex shrink-0 flex-col border-b border-[#D2D0CE] bg-[#F3F2F1] select-none">
       {/* Tab Strip */}
       <div className={`flex h-7 items-end justify-between ${theme.barBg} px-1 pt-0.5 text-[12px] transition-colors`}>
         <div className="flex items-end">
@@ -190,7 +190,7 @@ export function SheetRibbon() {
                 onDoubleClick={() => toggleViewOption('showRibbon')}
                 className={`px-3.5 py-1 leading-none transition-colors ${
                   isActive
-                    ? `rounded-t bg-[#FAF9F8] font-semibold ${theme.activeTabText}`
+                    ? `rounded-t bg-[#F3F2F1] font-semibold ${theme.activeTabText}`
                     : 'text-white/90 hover:bg-white/15'
                 }`}
               >
@@ -218,9 +218,9 @@ export function SheetRibbon() {
         </div>
       </div>
 
-      {/* Ribbon Content */}
+      {/* Ribbon Content (90px to match Visio Ribbon height exactly) */}
       {showRibbon && (
-        <div className="flex h-[82px] items-stretch overflow-x-auto overflow-y-hidden bg-[#FAF9F8] px-1">
+        <div className="flex h-[90px] items-stretch overflow-x-auto overflow-y-hidden bg-[#F3F2F1] px-1.5 py-1">
           {activeRibbonTab === 'home' && (
             <>
               <RibbonGroup label="Clipboard">

@@ -1,4 +1,5 @@
-import { ChevronsRight, FileSpreadsheet, Plus } from 'lucide-react';
+import { AlertTriangle, ChevronsRight, FileSpreadsheet, Plus } from 'lucide-react';
+import { getWorksheetUsedBounds } from '@/core/sheets/workbookFactory';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 
@@ -15,6 +16,12 @@ export function SheetInspectorDock() {
 
   const session = openWorkbooks.find((s) => s.id === activeWorkbookId);
   const workbook = session?.workbook;
+  const activeSheet =
+    workbook?.sheets.find((ws) => ws.id === session?.activeSheetId) ?? workbook?.sheets[0];
+  const activeBounds = activeSheet ? getWorksheetUsedBounds(activeSheet) : null;
+  const hasUsed = Boolean(activeBounds && activeBounds.maxRow >= 0 && activeBounds.maxCol >= 0);
+  const activeCellCount = activeBounds?.cellCount ?? 0;
+  const preservedCount = workbook?.preservedParts?.length ?? 0;
 
   return (
     <aside className="no-print flex w-72 shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8] select-none">
@@ -37,7 +44,7 @@ export function SheetInspectorDock() {
 
       {/* Body */}
       <div className="flex-1 space-y-3 overflow-y-auto p-3 text-[11px] text-[#323130]">
-        {workbook ? (
+        {workbook && activeSheet ? (
           <>
             <div className="rounded border border-[#D2D0CE] bg-white p-2.5">
               <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
@@ -64,11 +71,47 @@ export function SheetInspectorDock() {
                     </dd>
                   </div>
                 )}
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#605E5C]">Populated cells</dt>
+                  <dd className="tabular-nums">{activeCellCount}</dd>
+                </div>
+                {hasUsed && activeBounds && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-[#605E5C]">Used range</dt>
+                    <dd className="tabular-nums">
+                      {activeBounds.maxRow + 1}×{activeBounds.maxCol + 1}
+                    </dd>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#605E5C]">Merged ranges</dt>
+                  <dd className="tabular-nums">{activeSheet.merges.length}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#605E5C]">Named ranges</dt>
+                  <dd className="tabular-nums">{workbook.namedRanges.length}</dd>
+                </div>
+                {preservedCount > 0 && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-[#605E5C]">Preserved parts</dt>
+                    <dd className="tabular-nums">{preservedCount}</dd>
+                  </div>
+                )}
               </dl>
               {workbook.metadata.hasMacros && (
                 <p className="mt-2 rounded border border-[#D97706]/40 bg-[#FEF3C7] px-2 py-1 text-[10px] text-[#92400E]">
-                  Macro-enabled workbook (.xlsm): VBA execution is disabled; opaque macro parts
-                  will be preserved during round-trip save (Stage 2).
+                  Macro-enabled workbook (.xlsm): VBA execution is disabled; opaque{' '}
+                  <span className="font-mono">vbaProject.bin</span> is preserved byte-for-byte on
+                  .xlsm save.
+                </p>
+              )}
+              {workbook.metadata.legacyUpgradeRequired && (
+                <p className="mt-2 flex items-start gap-1.5 rounded border border-[#D97706]/40 bg-[#FEF3C7] px-2 py-1 text-[10px] text-[#92400E]">
+                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                  <span>
+                    Legacy binary <span className="font-mono">.xls</span> loaded. Save upgrades
+                    non-destructively to <span className="font-mono">.xlsx</span>.
+                  </span>
                 </p>
               )}
             </div>
@@ -90,6 +133,7 @@ export function SheetInspectorDock() {
               <div className="space-y-0.5">
                 {workbook.sheets.map((ws) => {
                   const isActive = ws.id === session.activeSheetId;
+                  const cellCount = getWorksheetUsedBounds(ws).cellCount;
                   return (
                     <button
                       key={ws.id}
@@ -102,8 +146,8 @@ export function SheetInspectorDock() {
                       }`}
                     >
                       <span className="truncate">{ws.name}</span>
-                      <span className="text-[10px] text-[#605E5C]">
-                        {ws.rowCount}×{ws.colCount}
+                      <span className="text-[10px] text-[#605E5C] tabular-nums">
+                        {cellCount} cell{cellCount === 1 ? '' : 's'}
                       </span>
                     </button>
                   );
@@ -145,6 +189,26 @@ export function SheetInspectorDock() {
                 </label>
               </div>
             </div>
+
+            {workbook.warnings.length > 0 && (
+              <div className="rounded border border-[#D97706]/40 bg-[#FFFBEB] p-2.5">
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#92400E]">
+                  Import Notices ({workbook.warnings.length})
+                </div>
+                <ul className="space-y-1 text-[10px] text-[#78350F]">
+                  {workbook.warnings.slice(0, 8).map((w, i) => (
+                    <li key={i} className="leading-snug">
+                      • {w}
+                    </li>
+                  ))}
+                  {workbook.warnings.length > 8 && (
+                    <li className="italic text-[#92400E]">
+                      …and {workbook.warnings.length - 8} more.
+                    </li>
+                  )}
+                </ul>
+              </div>
+            )}
           </>
         ) : (
           <p className="text-[#605E5C]">No workbook active.</p>

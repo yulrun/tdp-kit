@@ -50,9 +50,10 @@ export function TitleBar() {
   });
   const theme = SHELL_THEME_CLASSES[shellTheme];
   const hasAnyOpenDoc = hasOpenDocument || hasOpenWorkbook;
-  const activeWorkbook = isSheetActive
-    ? openWorkbooks.find((w) => w.id === activeWorkbookId)?.workbook
+  const activeSheetSession = isSheetActive
+    ? openWorkbooks.find((w) => w.id === activeWorkbookId)
     : undefined;
+  const activeWorkbook = activeSheetSession?.workbook;
 
   const canUndo = useEditorStore((s) => s.canUndo);
   const canRedo = useEditorStore((s) => s.canRedo);
@@ -60,6 +61,13 @@ export function TitleBar() {
   const redoLabel = useEditorStore((s) => s.redoLabel);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
+
+  const sheetCanUndo = activeSheetSession?.canUndo ?? false;
+  const sheetCanRedo = activeSheetSession?.canRedo ?? false;
+  const sheetUndoLabel = activeSheetSession?.undoLabel ?? null;
+  const sheetRedoLabel = activeSheetSession?.redoLabel ?? null;
+  const sheetUndo = useSheetStore((s) => s.undo);
+  const sheetRedo = useSheetStore((s) => s.redo);
 
   const autoSaveEnabled = useEditorStore((s) => s.autoSaveEnabled);
   const autoSaveIntervalMinutes = useEditorStore((s) => s.autoSaveIntervalMinutes);
@@ -82,6 +90,31 @@ export function TitleBar() {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const handleQuickSave = async () => {
+    if (isSheetActive && activeWorkbook) {
+      const sheetStore = useSheetStore.getState();
+      try {
+        const srcFmt = activeWorkbook.metadata.sourceFormat;
+        const saveExt =
+          srcFmt === 'new' || srcFmt === 'xls' ? 'xlsx' : srcFmt;
+        const prevName = activeWorkbook.metadata.fileName;
+        const base = prevName.replace(/\.(xlsx|xlsm|xls|ods|csv|tsv|tab)$/i, '');
+        const outName = `${base}.${saveExt}`;
+        const bytes = await sheetStore.saveWorkbookBytes(saveExt, activeWorkbook.id);
+        const result = await saveBytesWithPicker(bytes, outName, saveExt);
+        if (result.saved) {
+          sheetStore.markWorkbookSaved(result.fileName, saveExt);
+          sheetStore.setStatusMessage(`Saved "${result.fileName}".`);
+        } else if (result.method === 'cancelled') {
+          sheetStore.setStatusMessage('Save cancelled.');
+        }
+      } catch (err) {
+        sheetStore.setStatusMessage(
+          `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+      return;
+    }
+
     const store = useEditorStore.getState();
     try {
       const prevName = store.doc.metadata.fileName;
@@ -330,9 +363,13 @@ export function TitleBar() {
         <button
           type="button"
           title={
-            isSheetActive ? 'Workbook save arrives in Stage 2 (MT2)' : 'Save as .vsdx (Ctrl+S)'
+            isSheetActive
+              ? activeWorkbook?.metadata.legacyUpgradeRequired
+                ? 'Save & upgrade legacy .xls to .xlsx (Ctrl+S)'
+                : 'Save Workbook (Ctrl+S)'
+              : 'Save as .vsdx (Ctrl+S)'
           }
-          disabled={!hasOpenDocument || isSheetActive}
+          disabled={isSheetActive ? !activeWorkbook : !hasOpenDocument}
           onClick={() => void handleQuickSave()}
           className="rounded p-1 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
         >
@@ -370,13 +407,15 @@ export function TitleBar() {
           type="button"
           title={
             isSheetActive
-              ? 'Spreadsheet Undo arrives in Stage 4 (MT4)'
+              ? sheetUndoLabel
+                ? `Undo: ${sheetUndoLabel} (Ctrl+Z)`
+                : 'Undo (Ctrl+Z)'
               : undoLabel
                 ? `Undo: ${undoLabel} (Ctrl+Z)`
                 : 'Undo (Ctrl+Z)'
           }
-          disabled={!hasOpenDocument || isSheetActive || !canUndo}
-          onClick={undo}
+          disabled={isSheetActive ? !sheetCanUndo : !hasOpenDocument || !canUndo}
+          onClick={isSheetActive ? sheetUndo : undo}
           className="rounded p-1 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Undo2 className="h-3.5 w-3.5" />
@@ -385,13 +424,15 @@ export function TitleBar() {
           type="button"
           title={
             isSheetActive
-              ? 'Spreadsheet Redo arrives in Stage 4 (MT4)'
+              ? sheetRedoLabel
+                ? `Redo: ${sheetRedoLabel} (Ctrl+Y)`
+                : 'Redo (Ctrl+Y)'
               : redoLabel
                 ? `Redo: ${redoLabel} (Ctrl+Y)`
                 : 'Redo (Ctrl+Y)'
           }
-          disabled={!hasOpenDocument || isSheetActive || !canRedo}
-          onClick={redo}
+          disabled={isSheetActive ? !sheetCanRedo : !hasOpenDocument || !canRedo}
+          onClick={isSheetActive ? sheetRedo : redo}
           className="rounded p-1 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Redo2 className="h-3.5 w-3.5" />
@@ -434,6 +475,17 @@ export function TitleBar() {
               ? `${fileName} — TDP Kit`
               : 'TDP Kit'}
         </span>
+        {isSheetActive && activeWorkbook?.metadata.legacyUpgradeRequired && (
+          <button
+            type="button"
+            onClick={() => openBackstageSection('save')}
+            title="Legacy binary .xls file — click to upgrade and save as .xlsx"
+            className="flex shrink-0 items-center gap-1 rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-semibold text-[#92400E] hover:bg-[#FDE68A]"
+          >
+            <AlertTriangle className="h-3 w-3" />
+            LEGACY (.xls)
+          </button>
+        )}
         {!isSheetActive && hasOpenDocument && legacyUpgradePrompt && (
           <button
             type="button"

@@ -11,6 +11,7 @@
 - **2026-12-21:** Baked HALT Protocol into `GEMINI.md` and `AGENTS.md`.
 - **2026-12-21:** Operator approved using handcrafted identifiable SVGs instead of Nano-Banana raster generation for icons/graphics when preferred, with optional revisit at the end.
 - **2026-12-21:** Operator authorized continuous execution without per-task HALTs (pause only on test failures or required user input) and parallel subagents for independent tasks.
+- **2026-12-29:** Operator rule: always commit and push changes to `origin main` (`yulrun/tdp-kit`) at the end of each completed step before halting.
 
 ## Session Log
 *(Append one concise entry after each completed HALT task.)*
@@ -294,3 +295,19 @@
 - **Tests:** Added `resolveShellTheme` test coverage in `tests/multiToolShell.test.ts` (7 tests in file).
 - **Verified:** `npm run typecheck` (0 errors), `npm run test` (33/33 files, 417/417 passed in 12.65s), `npm run build` (passed in 1.79s).
 - **Git state:** Local uncommitted changes ready to commit and push to `yulrun/tdp-kit` when requested.
+
+## Pass 35 — MT2: Core Spreadsheet Model & Native File I/O
+- **Pure-TS spreadsheet core (`src/core/sheets/` — zero React/DOM imports, zero new npm deps):**
+  - `src/types/sheets.ts` & `src/core/sheets/cellAddress.ts` — canonical workbook/worksheet/cell/style/merge/named-range types and A1/range/formula-shift helpers.
+  - `src/core/sheets/workbookFactory.ts` & `src/core/sheets/commandStack.ts` — workbook/worksheet factories, literal input parsing, used-bounds helper, and transactional `SheetCommandStack` (undo/redo up to depth 100).
+  - `src/core/sheets/formats/xlsx/builtinFormats.ts`, `reader.ts`, `writer.ts` — lossless OPC `.xlsx`/`.xlsm` reader & writer reusing `OpcPackage` (shared formulas, styles, merges, column/row sizing, panes, named ranges; defensive `parseThemeColors`; preserves untouched parts including opaque `xl/vbaProject.bin` byte-for-byte on `.xlsm` save and strips `vbaProject.bin` + its `xl/workbook.xml` relationship on `.xlsx` downgrade).
+  - `src/core/sheets/formats/xls/reader.ts` — legacy binary OLE2 CFB BIFF8 `.xls` reader (`cfb`) decoding `SST`+`CONTINUE` splits, `RK`/`MULRK`, `NUMBER`, `LABELSST`/`LABEL`, `BOOLERR`, `FORMULA`+`STRING`, `FONT`/`FORMAT`/`XF`, `COLINFO`/`ROW`, `MERGEDCELLS`, `WINDOW2`/`PANE`.
+  - `src/core/sheets/formats/ods/reader.ts`, `writer.ts`, `src/core/sheets/formats/csv/codec.ts`, and `src/core/sheets/formats/io.ts` — `.ods` reader/writer (uncompressed `mimetype` entry), `.csv`/`.tsv` codecs (`papaparse`), and unified `readWorkbookBytes`/`writeWorkbookBytes` dispatcher.
+- **Store & Shell wiring (zero Visio files touched):**
+  - `src/store/useSheetStore.ts`, `src/components/Sheets/SheetWorkspace.tsx`, `src/components/Sheets/SheetInspectorDock.tsx`, `src/components/Shell/TitleBar.tsx`, `src/components/Shell/BackstageMenu.tsx` — wired real file open/save (`xlsx`, `xlsm`, `ods`, `csv`, `tsv`), undo/redo, cell editing, formula bar, merged cell spans, column/row sizes, legacy `.xls` upgrade banner/badge, macro preservation pill, and inspector bounds/parts/warnings summary.
+- **Verification & fixes:**
+  - Fixed `@xmldom/xmldom` DOM type imports and defensive `try/catch` in `parseThemeColors` (`xlsx/reader.ts`, `ods/reader.ts`), fixed `nextFormat` narrowing in `useSheetStore.ts`, fixed `themeBytes` `xmlns:a` and OPC `sourcePartPath` (`'xl/workbook.xml'`) in `src/core/sheets/sheets.test.ts` and `tests/multiToolShell.test.ts`, and replaced stub byte arrays in `tests/multiToolShell.test.ts` with real minimal `.xlsx`/`.xlsm`/`.xls` fixtures.
+  - `git status --short` confirmed zero Visio files modified (`src/store/useEditorStore.ts` and Visio `src/core/*` untouched); `grep` confirmed zero React/DOM globals in `src/core/sheets/`.
+  - `npm run typecheck` (0 errors), `npm run test` (**34/34 files, 430/430 passed**), `npm run build` (`vite build` succeeded, 1,958 modules, 1.87s).
+  - `src/components/Sheets/SheetRibbon.tsx` — matched Excel/Sheets ribbon body height to Visio's `Ribbon.tsx` (`h-[90px]`, `bg-[#F3F2F1]`, `px-1.5 py-1`, total 119px with `h-7` tab strip + 1px border) so Document Tabs no longer shift vertically when switching document types.
+- **Open caveats:** Formula evaluation & Excel custom number/date formatting arrive in **MT3**; virtualized grid, drag-fill, and clipboard TSV+HTML arrive in **MT4**; Save-Before-Close / AutoSave for workbooks arrive in **MT6**.

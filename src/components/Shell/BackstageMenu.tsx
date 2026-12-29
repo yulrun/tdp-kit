@@ -40,6 +40,7 @@ import {
 } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import type { SpreadsheetWritableFormat } from '@/types/sheets';
 import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
 import type { VDocumentMetadata, VShape } from '@/types/visio';
 import {
@@ -82,6 +83,28 @@ const SAVE_FORMATS: Array<{ value: VsdxOutputFormat; label: string; desc: string
   { value: 'vstx', label: 'Visio Template (*.vstx)', desc: 'Reusable diagram template' },
   { value: 'vsdm', label: 'Macro-Enabled Drawing (*.vsdm)', desc: 'Preserves opaque vbaProject.bin' },
 ];
+
+const SHEET_SAVE_FORMATS: Array<{
+  value: SpreadsheetWritableFormat;
+  label: string;
+  desc: string;
+}> = [
+  { value: 'xlsx', label: 'Excel Workbook (*.xlsx)', desc: 'Modern OpenXML workbook (recommended)' },
+  {
+    value: 'xlsm',
+    label: 'Excel Macro-Enabled (*.xlsm)',
+    desc: 'Preserves opaque xl/vbaProject.bin',
+  },
+  { value: 'ods', label: 'OpenDocument Spreadsheet (*.ods)', desc: 'ODF 1.2 spreadsheet archive' },
+  { value: 'csv', label: 'CSV (Comma delimited) (*.csv)', desc: 'Active worksheet plain text' },
+  { value: 'tsv', label: 'TSV (Tab delimited) (*.tsv)', desc: 'Active worksheet tab-separated' },
+];
+
+function replaceSheetExtension(fileName: string, ext: string): string {
+  const trimmed = fileName.trim() || 'Book1';
+  const base = trimmed.replace(/\.(xlsx|xlsm|xls|ods|csv|tsv|tab)$/i, '');
+  return `${base}.${ext}`;
+}
 
 const TEMPLATES: Array<{
   id: TemplateId;
@@ -176,6 +199,10 @@ export function BackstageMenu() {
   const stencils = useEditorStore((s) => s.stencils);
   const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
+  const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
+  const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
+  const activeSheetSession = openWorkbooks.find((w) => w.id === activeWorkbookId);
+  const activeWorkbook = activeSheetSession?.workbook;
   const activeMode = useWorkspaceStore((s) => s.activeMode);
   const layoutMode = useWorkspaceStore((s) => s.layoutMode);
   const createNewSpreadsheet = useWorkspaceStore((s) => s.createNewSpreadsheet);
@@ -194,6 +221,8 @@ export function BackstageMenu() {
   const [saveFileName, setSaveFileName] = useState<string>(() =>
     replaceExtension(doc.metadata.fileName, 'vsdx'),
   );
+  const [sheetSaveFormat, setSheetSaveFormat] = useState<SpreadsheetWritableFormat>('xlsx');
+  const [sheetSaveFileName, setSheetSaveFileName] = useState<string>('Book1.xlsx');
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -281,6 +310,15 @@ export function BackstageMenu() {
   useEffect(() => {
     setSaveFileName(replaceExtension(doc.metadata.fileName, saveFormat));
   }, [doc.metadata.fileName, saveFormat]);
+
+  useEffect(() => {
+    if (!activeWorkbook) return;
+    const src = activeWorkbook.metadata.sourceFormat;
+    const preferred: SpreadsheetWritableFormat =
+      src === 'new' || src === 'xls' ? 'xlsx' : src;
+    setSheetSaveFormat(preferred);
+    setSheetSaveFileName(replaceSheetExtension(activeWorkbook.metadata.fileName, preferred));
+  }, [activeWorkbook?.id, activeWorkbook?.metadata.fileName, activeWorkbook?.metadata.sourceFormat]);
 
   useEffect(() => {
     const onSelectSection = (event: Event) => {
@@ -446,6 +484,30 @@ export function BackstageMenu() {
     await clearRecentFiles();
     setRecentWarning(null);
     setStatusMessage('Cleared Recent Files list.');
+  };
+
+  const handleSaveSheet = async () => {
+    if (!activeWorkbook) return;
+    const targetName = replaceSheetExtension(sheetSaveFileName, sheetSaveFormat);
+    const sheetStore = useSheetStore.getState();
+    setBusyLabel(`Saving ${targetName}...`);
+    try {
+      const bytes = await sheetStore.saveWorkbookBytes(sheetSaveFormat, activeWorkbook.id);
+      const result = await saveBytesWithPicker(bytes, targetName, sheetSaveFormat);
+      if (result.saved) {
+        sheetStore.markWorkbookSaved(result.fileName, sheetSaveFormat);
+        sheetStore.setStatusMessage(`Saved "${result.fileName}".`);
+        setShowBackstage(false);
+      } else if (result.method === 'cancelled') {
+        sheetStore.setStatusMessage('Save cancelled.');
+      }
+    } catch (err) {
+      sheetStore.setStatusMessage(
+        `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setBusyLabel(null);
+    }
   };
 
   const handleSave = async () => {
@@ -902,7 +964,102 @@ export function BackstageMenu() {
           )}
 
           {/* SAVE / SAVE AS */}
-          {section === 'save' && (
+          {section === 'save' && isSheetActive && activeWorkbook && (
+            <section>
+              <h1 className="text-[22px] font-light text-[#201F1E]">Save Workbook</h1>
+              <p className="mt-1 text-[12px] text-[#605E5C]">
+                Export or save your spreadsheet while preserving formatting, merges, and opaque
+                macro parts where supported.
+              </p>
+
+              {activeWorkbook.metadata.legacyUpgradeRequired && (
+                <div className="mt-4 flex items-start gap-3 rounded border border-[#D97706]/50 bg-[#FEF3C7] px-4 py-3 text-[12px] text-[#78350F]">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
+                  <div>
+                    <div className="font-semibold">
+                      Opened legacy binary <span className="font-mono">.xls</span> workbook — Save
+                      upgrades non-destructively to <span className="font-mono">.xlsx</span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[#92400E]">
+                      Your original legacy file remains untouched on disk. Saving creates a modern
+                      OpenXML workbook.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-6 space-y-4 rounded border border-[#D2D0CE] bg-[#FAF9F8] p-5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#323130]">
+                    File name
+                  </label>
+                  <input
+                    type="text"
+                    value={sheetSaveFileName}
+                    onChange={(e) => setSheetSaveFileName(e.target.value)}
+                    className="mt-1 w-full rounded border border-[#C8C6C4] bg-white px-3 py-1.5 text-[12px] text-[#201F1E] outline-none focus:border-[#217346]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#323130]">
+                    Save as type
+                  </label>
+                  <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {SHEET_SAVE_FORMATS.map((fmt) => {
+                      const active = sheetSaveFormat === fmt.value;
+                      return (
+                        <button
+                          key={fmt.value}
+                          type="button"
+                          onClick={() => {
+                            setSheetSaveFormat(fmt.value);
+                            setSheetSaveFileName((prev) => replaceSheetExtension(prev, fmt.value));
+                          }}
+                          className={`flex flex-col rounded border px-3 py-2 text-left transition-colors ${
+                            active
+                              ? 'border-[#217346] bg-[#E7F2EB] text-[#185A36]'
+                              : 'border-[#D2D0CE] bg-white text-[#201F1E] hover:bg-[#F3F2F1]'
+                          }`}
+                        >
+                          <span className="text-[12px] font-semibold">{fmt.label}</span>
+                          <span className="text-[10px] text-[#605E5C]">{fmt.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {activeWorkbook.metadata.hasMacros && sheetSaveFormat !== 'xlsm' && (
+                  <p className="rounded border border-[#D97706]/40 bg-[#FEF3C7] px-3 py-2 text-[11px] text-[#92400E]">
+                    Saving as <span className="font-mono">.{sheetSaveFormat}</span> strips the
+                    opaque <span className="font-mono">xl/vbaProject.bin</span> macro archive. Choose{' '}
+                    <span className="font-mono">.xlsm</span> to preserve it.
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowBackstage(false)}
+                    className="rounded border border-[#C8C6C4] bg-white px-4 py-1.5 text-[12px] text-[#323130] hover:bg-[#F3F2F1]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveSheet()}
+                    className="flex items-center gap-1.5 rounded bg-[#217346] px-5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#185A36]"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {supportsFileSystemAccess() ? 'Save' : 'Save & Download'}
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {section === 'save' && (!isSheetActive || !activeWorkbook) && (
             <section>
               <h1 className="text-[22px] font-light text-[#201F1E]">Save / Save As</h1>
               <p className="mt-1 text-[12px] text-[#605E5C]">

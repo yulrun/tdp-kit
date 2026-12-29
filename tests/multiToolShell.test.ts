@@ -1,6 +1,10 @@
+import * as CFB from 'cfb';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDocument } from '@/core/document/factory';
+import { OpcPackage } from '@/core/formats/vsdx/opcPackage';
 import { writeVsdx } from '@/core/formats/vsdx/writer';
+import { writeXlsxBytes } from '@/core/sheets/formats/xlsx/writer';
+import { createEmptyWorkbook } from '@/core/sheets/workbookFactory';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -29,6 +33,62 @@ function createMockHandle(name: string): FileSystemFileHandleLike {
       close: async () => undefined,
     }),
   };
+}
+
+async function makeMinimalXlsxBytes(fileName = 'Book1.xlsx'): Promise<Uint8Array> {
+  return writeXlsxBytes(createEmptyWorkbook(fileName, 'xlsx'), 'xlsx');
+}
+
+async function makeMinimalXlsmBytes(fileName = 'Macros.xlsm'): Promise<Uint8Array> {
+  const baseBytes = await writeXlsxBytes(createEmptyWorkbook(fileName, 'xlsm'), 'xlsm');
+  const pkg = await OpcPackage.fromBytes(baseBytes);
+  pkg.setBinary('xl/vbaProject.bin', new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0x01, 0x02]));
+  pkg.setOverrideContentType('/xl/vbaProject.bin', 'application/vnd.ms-office.vbaProject');
+  pkg.addRelationship(
+    'xl/workbook.xml',
+    'http://schemas.microsoft.com/office/2006/relationships/vbaProject',
+    'vbaProject.bin',
+  );
+  return pkg.toBytes();
+}
+
+function makeMinimalXlsBytes(): Uint8Array {
+  const makeRec = (opcode: number, payload: Uint8Array): Uint8Array => {
+    const out = new Uint8Array(4 + payload.length);
+    const dv = new DataView(out.buffer);
+    dv.setUint16(0, opcode, true);
+    dv.setUint16(2, payload.length, true);
+    out.set(payload, 4);
+    return out;
+  };
+  const bof = (dt: number): Uint8Array => {
+    const p = new Uint8Array(16);
+    const dv = new DataView(p.buffer);
+    dv.setUint16(0, 0x0600, true);
+    dv.setUint16(2, dt, true);
+    return makeRec(0x0809, p);
+  };
+  const eof = makeRec(0x000a, new Uint8Array(0));
+  const sheetName = 'Sheet1';
+  const bsPayload = new Uint8Array(6 + 2 + sheetName.length);
+  bsPayload[6] = sheetName.length;
+  bsPayload[7] = 0x00;
+  for (let i = 0; i < sheetName.length; i += 1) bsPayload[8 + i] = sheetName.charCodeAt(i);
+  const boundSheet = makeRec(0x0085, bsPayload);
+  const globalsLen = 20 + boundSheet.length + eof.length;
+  new DataView(boundSheet.buffer).setUint32(4, globalsLen, true);
+  const wsBof = bof(0x0010);
+  const wbBof = bof(0x0005);
+  const stream = new Uint8Array(globalsLen + wsBof.length + eof.length);
+  let pos = 0;
+  for (const part of [wbBof, boundSheet, eof, wsBof, eof]) {
+    stream.set(part, pos);
+    pos += part.length;
+  }
+  const cfb = CFB.utils.cfb_new();
+  CFB.utils.cfb_add(cfb, 'Workbook', stream);
+  const out = CFB.write(cfb, { type: 'array' }) as Uint8Array | number[];
+  return out instanceof Uint8Array ? out : new Uint8Array(out);
 }
 
 function resetAllStores(): void {
@@ -124,9 +184,10 @@ describe('useSheetStore lifecycle', () => {
     useSheetStore.getState().setZoom(1.5);
     expect(useSheetStore.getState().zoom).toBe(1.5);
 
+    const xlsmBytes = await makeMinimalXlsmBytes('Macros.xlsm');
     const id2 = await useSheetStore
       .getState()
-      .openWorkbookBytes(new Uint8Array([1, 2, 3, 4]), 'Macros.xlsm');
+      .openWorkbookBytes(xlsmBytes, 'Macros.xlsm');
     expect(useSheetStore.getState().activeWorkbookId).toBe(id2);
     expect(useSheetStore.getState().zoom).toBe(1);
     const wb2 = useSheetStore.getState().openWorkbooks.find((w) => w.id === id2);
@@ -177,15 +238,17 @@ describe('useWorkspaceStore multi-tool coordination', () => {
   });
 
   it('routes openAnyFileBytes to the correct store for .xlsx, .xls, .csv, and .vsdx', async () => {
+    const xlsxBytes = await makeMinimalXlsxBytes('Q1.xlsx');
     const xlsxRes = await useWorkspaceStore
       .getState()
-      .openAnyFileBytes(new Uint8Array([1, 2, 3]), 'Q1.xlsx');
+      .openAnyFileBytes(xlsxBytes, 'Q1.xlsx');
     expect(xlsxRes.kind).toBe('sheet');
     expect(useWorkspaceStore.getState().activeMode).toBe('sheet');
 
+    const xlsBytes = makeMinimalXlsBytes();
     const xlsRes = await useWorkspaceStore
       .getState()
-      .openAnyFileBytes(new Uint8Array([4, 5, 6]), 'Legacy97.xls');
+      .openAnyFileBytes(xlsBytes, 'Legacy97.xls');
     expect(xlsRes.kind).toBe('sheet');
 
     const csvRes = await useWorkspaceStore
@@ -220,9 +283,10 @@ describe('fileSystemAccess per-document handle registry', () => {
     clearDocumentFileHandle('manual-id');
     expect(getDocumentFileHandle('manual-id')).toBeNull();
 
+    const oneXlsxBytes = await makeMinimalXlsxBytes('one.xlsx');
     const sheetRes = await useWorkspaceStore
       .getState()
-      .openAnyFileBytes(new Uint8Array([1, 2]), 'one.xlsx', h1);
+      .openAnyFileBytes(oneXlsxBytes, 'one.xlsx', h1);
     expect(sheetRes.id).toBeTruthy();
     expect(getDocumentFileHandle(sheetRes.id!)).toBe(h1);
     useSheetStore.getState().closeWorkbook(sheetRes.id!);
