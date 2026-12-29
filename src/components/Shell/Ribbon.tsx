@@ -26,6 +26,7 @@ import {
   Circle,
   ClipboardList,
   ClipboardPaste,
+  Columns2,
   Combine,
   Copy,
   Crosshair,
@@ -383,6 +384,7 @@ export function Ribbon() {
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const activeMode = useWorkspaceStore((s) => s.activeMode);
   const layoutMode = useWorkspaceStore((s) => s.layoutMode);
+  const toggleSplitMode = useWorkspaceStore((s) => s.toggleSplitMode);
   const shellTheme = resolveShellTheme({
     hasOpenVisio: hasOpenDocument,
     hasOpenWorkbook,
@@ -2602,6 +2604,13 @@ export function Ribbon() {
             </RibbonGroup>
 
             <RibbonGroup title="Task Panes">
+              <RibbonBtn
+                icon={<Columns2 className="h-4 w-4" />}
+                label="Split View"
+                title="Toggle Split View: Visio | Sheets (Ctrl+Alt+S)"
+                active={layoutMode === 'split'}
+                onClick={toggleSplitMode}
+              />
               <RibbonBtn
                 icon={<PanelLeft className="h-4 w-4" />}
                 label="Shapes"

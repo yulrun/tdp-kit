@@ -1,5 +1,5 @@
 import * as CFB from 'cfb';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDocument } from '@/core/document/factory';
 import { OpcPackage } from '@/core/formats/vsdx/opcPackage';
 import { writeVsdx } from '@/core/formats/vsdx/writer';
@@ -350,5 +350,49 @@ describe('resolveShellTheme', () => {
         layoutMode: 'split',
       }),
     ).toBe('neutral');
+  });
+});
+
+describe('useWorkspaceStore split-screen mode (MT7)', () => {
+  beforeEach(() => {
+    useWorkspaceStore.setState({
+      layoutMode: 'standard',
+      splitRatio: 0.7,
+      activePane: 'visio',
+      activeMode: 'visio',
+    });
+  });
+
+  it('defaults to standard layout and 70:30 splitRatio, toggling cleanly to split and back', () => {
+    const ws = useWorkspaceStore.getState();
+    expect(ws.layoutMode).toBe('standard');
+    expect(ws.splitRatio).toBe(0.7);
+
+    ws.toggleSplitMode();
+    expect(useWorkspaceStore.getState().layoutMode).toBe('split');
+
+    ws.toggleSplitMode();
+    expect(useWorkspaceStore.getState().layoutMode).toBe('standard');
+  });
+
+  it('clamps splitRatio between 0.2 and 0.85 and switches activePane/activeMode on focusPane', () => {
+    const ws = useWorkspaceStore.getState();
+    ws.setLayoutMode('split');
+    ws.setSplitRatio(0.05);
+    expect(useWorkspaceStore.getState().splitRatio).toBe(0.2);
+
+    ws.setSplitRatio(0.95);
+    expect(useWorkspaceStore.getState().splitRatio).toBe(0.85);
+
+    ws.setSplitRatio(0.65);
+    expect(useWorkspaceStore.getState().splitRatio).toBe(0.65);
+
+    ws.focusPane('sheet');
+    expect(useWorkspaceStore.getState().activePane).toBe('sheet');
+    expect(useWorkspaceStore.getState().activeMode).toBe('sheet');
+
+    ws.focusPane('visio');
+    expect(useWorkspaceStore.getState().activePane).toBe('visio');
+    expect(useWorkspaceStore.getState().activeMode).toBe('visio');
   });
 });

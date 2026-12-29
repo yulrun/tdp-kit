@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Columns2,
   GitCommitHorizontal,
   MousePointer2,
   Redo2,
@@ -37,6 +38,9 @@ export function TitleBar() {
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
 
   const activeMode = useWorkspaceStore((s) => s.activeMode);
+  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
+  const activePane = useWorkspaceStore((s) => s.activePane);
+  const toggleSplitMode = useWorkspaceStore((s) => s.toggleSplitMode);
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
   const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
@@ -292,6 +296,13 @@ export function TitleBar() {
         run: () => fitPageToViewport(),
       },
       {
+        id: 'split-view',
+        label: layoutMode === 'split' ? 'Exit Split View' : 'Split View (Visio | Sheets)',
+        keywords: 'split view dual workspace visio sheets side by side',
+        shortcut: 'Ctrl+Alt+S',
+        run: () => toggleSplitMode(),
+      },
+      {
         id: 'new-flowchart',
         label: 'New Basic Flowchart',
         keywords: 'new template flowchart',
@@ -321,8 +332,10 @@ export function TitleBar() {
       setStatusMessage,
       fitPageToViewport,
       showInspectorPane,
+      toggleSplitMode,
       toggleViewOption,
       validateDiagram,
+      layoutMode,
     ],
   );
 
@@ -464,8 +477,20 @@ export function TitleBar() {
         )}
       </div>
 
-      {/* Center: Document Title + Legacy badge */}
+      {/* Center: Document Title + Split Mode Pane Badge + Legacy badge */}
       <div className="flex min-w-0 items-center justify-center gap-2 text-[12px] font-normal tracking-wide text-white/95">
+        {layoutMode === 'split' && (
+          <span
+            data-testid="titlebar-split-badge"
+            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${
+              activePane === 'sheet' && hasOpenWorkbook
+                ? 'bg-[#217346] text-white'
+                : 'bg-[#2B579A] text-white'
+            }`}
+          >
+            {activePane === 'sheet' && hasOpenWorkbook ? 'Sheets' : 'Visio'}
+          </span>
+        )}
         <span className="truncate">
           {isSheetActive && activeWorkbook
             ? `${activeWorkbook.metadata.fileName} — TDP Development Suite`
@@ -497,8 +522,29 @@ export function TitleBar() {
         )}
       </div>
 
-      {/* Right: Download button + Office-style Quick Search */}
+      {/* Right: Split View toggle + Download button + Office-style Quick Search */}
       <div className="flex min-w-0 shrink-0 items-center justify-end gap-2">
+        <button
+          type="button"
+          data-testid="toggle-split-view"
+          aria-pressed={layoutMode === 'split'}
+          onClick={toggleSplitMode}
+          title={
+            layoutMode === 'split'
+              ? 'Return to Standard View (Ctrl+Alt+S)'
+              : 'Split View: Visio | Sheets (Ctrl+Alt+S)'
+          }
+          className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+            layoutMode === 'split'
+              ? 'bg-white/25 text-white ring-1 ring-white/40'
+              : 'bg-white/10 text-white/90 hover:bg-white/20'
+          }`}
+        >
+          <Columns2 className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">
+            {layoutMode === 'split' ? 'Exit Split' : 'Split View'}
+          </span>
+        </button>
         <DownloadLatestButton />
         <div className={`relative flex items-center ${!hasAnyOpenDoc || isSheetActive ? 'opacity-45' : ''}`}>
         <div className="flex items-center gap-1.5 rounded bg-white/15 px-2 py-0.5 text-[11px] text-white/85 focus-within:bg-white focus-within:text-[#201F1E]">

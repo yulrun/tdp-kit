@@ -444,3 +444,18 @@
 - **Tests:** Added `src/core/sheets/mt6Features.test.ts` (5 tests covering Google Sheets URL parsing & `.xlsx` fetch, worksheet print plans + SVG/PDF export with lines, interactive line creation/reversal/undo/round-trip `.xlsx` save, and store line editing + save-before-close prompts).
 - **Verified:** `npm run typecheck` (0 errors), `npm run test` (**41/41 files, 530/530 passed**), `npm run build` (`tsc -b && vite build`, 1,986 modules, 2.33s).
 - **Open caveats:** Ready for **MT7** (Split-Screen Dual-Workspace Mode `Visio | Sheets`).
+
+
+### Pass 40 — MT7: Split-Screen Dual-Workspace Mode (`Visio | Sheets`)
+- **Workspace Store (`src/store/useWorkspaceStore.ts`):** Added `splitRatio` (default `0.7`, clamped `0.2..0.85`), `setLayoutMode`, `toggleSplitMode`, `setSplitRatio`, and `focusPane` (`'visio' | 'sheet'`).
+- **Dual-Workspace UI (`src/components/Shell/SplitWorkspace.tsx`):**
+  - Left pane (`70%` default): compact Visio document tabs (`+` New Visio Drawing, close, dirty `*`, Visio focus badge), `MasterEditorBanner`, `Viewport`, `PageTabs`, and `ShapeSheetDrawer` (plus empty-pane quick-start card when no Visio file is open).
+  - Resizable vertical splitter (`split-resizer`): pointer drag resizing, double-click reset to `70:30`, and keyboard Left/Right arrow adjustment.
+  - Right pane (`30%` default): compact Sheet workbook tabs (`+` New Spreadsheet, close, dirty `*`, Sheets focus badge) and `SheetWorkspace` (`SheetFormulaBar` + `SheetGrid` + `SheetTabs`, or empty-pane quick-start card when no workbook is open).
+  - `onMouseDownCapture` / `onFocusCapture` click-to-focus switches `activePane` and `activeMode`, dynamically updating `RibbonShell` (`Ribbon` vs `SheetRibbon`), `TitleBar` (QAT, active-pane badge, document title), and `StatusBar`.
+- **Shell Integration (`src/App.tsx`, `src/components/Shell/TitleBar.tsx`, `src/components/Shell/Ribbon.tsx`, `src/components/Sheets/SheetRibbon.tsx`):**
+  - Added one-click `Split View` toggle in `TitleBar` (`data-testid="toggle-split-view"`), `Ribbon` (View → Task Panes), and `SheetRibbon` (View → Window), plus global `Ctrl+Alt+S` (`Cmd+Alt+S`) shortcut and Quick Search command.
+  - Hidden side panels (`StencilPane`, `InspectorDock`, `SheetInspectorDock`) and top `DocumentTabs` while in Split Mode, restoring Standard View cleanly on exit.
+- **Tests & Verification:**
+  - Added 2 tests in `tests/multiToolShell.test.ts` covering `useWorkspaceStore` split-screen state, `splitRatio` clamping, and `focusPane` switching.
+  - `npm run typecheck` (0 errors), `npm run test` (**41/41 files, 534/534 passed**), `npm run build` (`tsc -b && vite build`, 1,989 modules, 2.14s).

@@ -26,10 +26,15 @@ export interface WorkspaceStoreState {
   activeMode: DocumentToolMode;
   layoutMode: WorkspaceLayoutMode;
   activePane: DocumentToolMode;
+  splitRatio: number;
   tabOrder: WorkspaceTabRef[];
   showSheetInspectorPane: boolean;
 
   setActiveMode: (mode: DocumentToolMode) => void;
+  setLayoutMode: (mode: WorkspaceLayoutMode) => void;
+  toggleSplitMode: () => void;
+  setSplitRatio: (ratio: number) => void;
+  focusPane: (pane: DocumentToolMode) => void;
   toggleSheetInspectorPane: () => void;
   setShowSheetInspectorPane: (open: boolean) => void;
   activateVisioDocument: (docId: string) => void;
@@ -63,6 +68,15 @@ function buildInitialTabOrder(): WorkspaceTabRef[] {
   return [...visioIds, ...sheetIds];
 }
 
+const DEFAULT_SPLIT_RATIO = 0.7;
+const MIN_SPLIT_RATIO = 0.2;
+const MAX_SPLIT_RATIO = 0.85;
+
+function clampSplitRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return DEFAULT_SPLIT_RATIO;
+  return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, ratio));
+}
+
 export const useWorkspaceStore = create<WorkspaceStoreState>((set) => ({
   activeMode:
     !useEditorStore.getState().hasOpenDocument && useSheetStore.getState().hasOpenWorkbook
@@ -70,10 +84,28 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set) => ({
       : 'visio',
   layoutMode: 'standard',
   activePane: 'visio',
+  splitRatio: DEFAULT_SPLIT_RATIO,
   tabOrder: buildInitialTabOrder(),
   showSheetInspectorPane: false,
 
   setActiveMode: (mode) => set({ activeMode: mode, activePane: mode }),
+
+  setLayoutMode: (mode) => set({ layoutMode: mode }),
+
+  toggleSplitMode: () =>
+    set((state) => ({
+      layoutMode: state.layoutMode === 'split' ? 'standard' : 'split',
+    })),
+
+  setSplitRatio: (ratio) => set({ splitRatio: clampSplitRatio(ratio) }),
+
+  focusPane: (pane) =>
+    set((state) => {
+      if (state.activePane === pane && state.activeMode === pane) {
+        return state;
+      }
+      return { activePane: pane, activeMode: pane };
+    }),
 
   toggleSheetInspectorPane: () =>
     set((state) => ({ showSheetInspectorPane: !state.showSheetInspectorPane })),

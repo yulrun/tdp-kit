@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardPaste,
+  Columns2,
   Columns3,
   Copy,
   Download,
@@ -375,6 +376,7 @@ export function SheetRibbon() {
 
   const activeMode = useWorkspaceStore((s) => s.activeMode);
   const layoutMode = useWorkspaceStore((s) => s.layoutMode);
+  const toggleSplitMode = useWorkspaceStore((s) => s.toggleSplitMode);
   const showSheetInspectorPane = useWorkspaceStore((s) => s.showSheetInspectorPane);
   const toggleSheetInspectorPane = useWorkspaceStore((s) => s.toggleSheetInspectorPane);
   const setShowSheetInspectorPane = useWorkspaceStore((s) => s.setShowSheetInspectorPane);
@@ -1702,6 +1704,13 @@ export function SheetRibbon() {
               </RibbonGroup>
 
               <RibbonGroup label="Window">
+                <RibbonLargeButton
+                  icon={<Columns2 className="h-5 w-5 text-[#217346]" />}
+                  label={layoutMode === 'split' ? 'Exit Split' : 'Split View'}
+                  active={layoutMode === 'split'}
+                  title="Toggle Split View: Visio | Sheets (Ctrl+Alt+S)"
+                  onClick={toggleSplitMode}
+                />
                 <div
                   ref={(el) => {
                     anchorRefs.current.freeze = el;

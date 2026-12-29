@@ -11,6 +11,7 @@ import { PrintSheetView } from '@/components/Shell/PrintSheetView';
 import { RibbonShell } from '@/components/Shell/RibbonShell';
 import { SaveBeforeCloseDialog } from '@/components/Shell/SaveBeforeCloseDialog';
 import { ShapeSheetDrawer } from '@/components/Shell/ShapeSheetDrawer';
+import { SplitWorkspace } from '@/components/Shell/SplitWorkspace';
 import { StatusBar } from '@/components/Shell/StatusBar';
 import { StencilPane } from '@/components/Shell/StencilPane';
 import { TitleBar } from '@/components/Shell/TitleBar';
@@ -45,6 +46,7 @@ export function App() {
   const autoSaveIntervalMinutes = useEditorStore((s) => s.autoSaveIntervalMinutes);
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const activeMode = useWorkspaceStore((s) => s.activeMode);
+  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
   const showSheetInspectorPane = useWorkspaceStore((s) => s.showSheetInspectorPane);
   const toggleSheetInspectorPane = useWorkspaceStore((s) => s.toggleSheetInspectorPane);
   const isSheetActive = hasOpenWorkbook && activeMode === 'sheet';
@@ -175,6 +177,14 @@ export function App() {
         if (!inInput) {
           store.setActiveTool('pointer');
         }
+        return;
+      }
+
+      // Toggle Split-Screen Dual-Workspace Mode (Ctrl+Alt+S)
+      if (mod && e.altKey && !e.shiftKey && key === 's') {
+        e.preventDefault();
+        e.stopPropagation();
+        useWorkspaceStore.getState().toggleSplitMode();
         return;
       }
 
@@ -493,77 +503,81 @@ export function App() {
         <TitleBar />
         <RibbonShell />
         <AutoSaveRecoveryBanner />
-        <DocumentTabs />
+        {layoutMode === 'standard' && <DocumentTabs />}
 
-        <div className="flex flex-1 overflow-hidden">
-          {!isSheetActive &&
-            (showStencilPane ? (
-              <StencilPane />
-            ) : (
-              <button
-                type="button"
-                title="Expand Shapes Pane"
-                aria-label="Expand Shapes Pane"
-                onClick={() => useEditorStore.getState().toggleViewOption('showStencilPane')}
-                className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-r border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E1DFDD] hover:text-[#201F1E]"
-              >
-                <ChevronsRight className="h-3.5 w-3.5 shrink-0" />
-                <span
-                  className="text-[10px] font-medium tracking-wide"
-                  style={{ writingMode: 'vertical-rl' }}
+        {layoutMode === 'split' ? (
+          <SplitWorkspace />
+        ) : (
+          <div className="flex flex-1 overflow-hidden">
+            {!isSheetActive &&
+              (showStencilPane ? (
+                <StencilPane />
+              ) : (
+                <button
+                  type="button"
+                  title="Expand Shapes Pane"
+                  aria-label="Expand Shapes Pane"
+                  onClick={() => useEditorStore.getState().toggleViewOption('showStencilPane')}
+                  className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-r border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E1DFDD] hover:text-[#201F1E]"
                 >
-                  Shapes
-                </span>
-              </button>
-            ))}
+                  <ChevronsRight className="h-3.5 w-3.5 shrink-0" />
+                  <span
+                    className="text-[10px] font-medium tracking-wide"
+                    style={{ writingMode: 'vertical-rl' }}
+                  >
+                    Shapes
+                  </span>
+                </button>
+              ))}
 
-          <div className="flex flex-1 flex-col overflow-hidden">
-            {!isSheetActive && <MasterEditorBanner />}
-            <CanvasWorkspace />
-            {!isSheetActive && <PageTabs />}
-            {!isSheetActive && <ShapeSheetDrawer />}
-          </div>
+            <div className="flex flex-1 flex-col overflow-hidden">
+              {!isSheetActive && <MasterEditorBanner />}
+              <CanvasWorkspace />
+              {!isSheetActive && <PageTabs />}
+              {!isSheetActive && <ShapeSheetDrawer />}
+            </div>
 
-          {isSheetActive ? (
-            showSheetInspectorPane ? (
-              <SheetInspectorDock />
+            {isSheetActive ? (
+              showSheetInspectorPane ? (
+                <SheetInspectorDock />
+              ) : (
+                <button
+                  type="button"
+                  title="Expand Sheet Inspector"
+                  aria-label="Expand Sheet Inspector"
+                  onClick={toggleSheetInspectorPane}
+                  className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-l border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E7F2EB] hover:text-[#185A36]"
+                >
+                  <ChevronsLeft className="h-3.5 w-3.5 shrink-0" />
+                  <span
+                    className="text-[10px] font-medium tracking-wide"
+                    style={{ writingMode: 'vertical-rl' }}
+                  >
+                    Sheet
+                  </span>
+                </button>
+              )
+            ) : showInspectorPane ? (
+              <InspectorDock />
             ) : (
               <button
                 type="button"
-                title="Expand Sheet Inspector"
-                aria-label="Expand Sheet Inspector"
-                onClick={toggleSheetInspectorPane}
-                className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-l border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E7F2EB] hover:text-[#185A36]"
+                title="Expand Inspector Pane"
+                aria-label="Expand Inspector Pane"
+                onClick={() => useEditorStore.getState().toggleViewOption('showInspectorPane')}
+                className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-l border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E1DFDD] hover:text-[#201F1E]"
               >
                 <ChevronsLeft className="h-3.5 w-3.5 shrink-0" />
                 <span
                   className="text-[10px] font-medium tracking-wide"
                   style={{ writingMode: 'vertical-rl' }}
                 >
-                  Sheet
+                  Inspector
                 </span>
               </button>
-            )
-          ) : showInspectorPane ? (
-            <InspectorDock />
-          ) : (
-            <button
-              type="button"
-              title="Expand Inspector Pane"
-              aria-label="Expand Inspector Pane"
-              onClick={() => useEditorStore.getState().toggleViewOption('showInspectorPane')}
-              className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-l border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E1DFDD] hover:text-[#201F1E]"
-            >
-              <ChevronsLeft className="h-3.5 w-3.5 shrink-0" />
-              <span
-                className="text-[10px] font-medium tracking-wide"
-                style={{ writingMode: 'vertical-rl' }}
-              >
-                Inspector
-              </span>
-            </button>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         <StatusBar />
 
