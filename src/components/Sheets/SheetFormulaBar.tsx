@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
 import { formatA1, formatRangeA1, parseRangeA1 } from '@/core/sheets/cellAddress';
 import {
@@ -85,12 +86,14 @@ export function SheetFormulaBar({
 }: SheetFormulaBarProps) {
   const internalInputRef = useRef<HTMLInputElement | null>(null);
   const formulaInputRef = inputRefExternal ?? internalInputRef;
+  const formulaBoxRef = useRef<HTMLDivElement | null>(null);
   const backdropRef = useRef<HTMLDivElement | null>(null);
 
   const [isNameBoxFocused, setIsNameBoxFocused] = useState(false);
   const [nameBoxDraft, setNameBoxDraft] = useState('');
   const [acSelectedIdx, setAcSelectedIdx] = useState(0);
   const [acDismissedFor, setAcDismissedFor] = useState<string | null>(null);
+  const [popupPos, setPopupPos] = useState<{ top: number; left: number; maxWidth: number } | null>(null);
 
   const displayAddress = useMemo(() => {
     const isSingle =
@@ -137,6 +140,34 @@ export function SheetFormulaBar({
     () => (isEditing && draft.startsWith('=') ? findActiveFunctionCallContext(draft, caretPos) : null),
     [isEditing, draft, caretPos],
   );
+
+  const showAutocompletePopup = showBarAutocomplete && acMatches.length > 0;
+  const showSignaturePopup =
+    isEditing && editSource === 'bar' && acMatches.length === 0 && Boolean(callContext?.entry);
+  const hasPopup = showAutocompletePopup || showSignaturePopup;
+
+  useLayoutEffect(() => {
+    if (!hasPopup) {
+      setPopupPos(null);
+      return;
+    }
+    const updatePos = () => {
+      const rect = formulaBoxRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setPopupPos({
+        top: rect.bottom + 2,
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - 408)),
+        maxWidth: Math.min(400, window.innerWidth - 16),
+      });
+    };
+    updatePos();
+    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, true);
+    return () => {
+      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
+    };
+  }, [hasPopup]);
 
   const syncScroll = () => {
     if (backdropRef.current && formulaInputRef.current) {
@@ -300,6 +331,7 @@ export function SheetFormulaBar({
 
       {/* Formula Input with Syntax-Highlighted Overlay */}
       <div
+        ref={formulaBoxRef}
         className={`relative h-[22px] flex-1 overflow-hidden rounded-[2px] border bg-white ${
           isEditing && editSource === 'bar' ? 'border-[#217346]' : 'border-[#C8C6C4]'
         }`}
@@ -390,66 +422,85 @@ export function SheetFormulaBar({
         />
       </div>
 
-      {/* Function Autocomplete Dropdown */}
-      {showBarAutocomplete && acMatches.length > 0 && (
-        <div
-          data-testid="sheet-formula-autocomplete"
-          className="absolute top-[30px] left-[146px] z-50 w-[400px] max-w-[90vw] overflow-hidden rounded border border-[#C8C6C4] bg-white shadow-lg"
-        >
-          <div className="max-h-[240px] overflow-y-auto py-0.5">
-            {acMatches.map((entry, idx) => {
-              const selected = idx === acSelectedIdx;
-              return (
-                <button
-                  key={entry.name}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    acceptAutocomplete(entry);
-                  }}
-                  onMouseEnter={() => setAcSelectedIdx(idx)}
-                  className={`flex w-full flex-col gap-0.5 px-2.5 py-1.5 text-left transition-colors ${
-                    selected ? 'bg-[#E7F2EB] text-[#185A36]' : 'text-[#201F1E] hover:bg-[#F3F2F1]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[11px] font-semibold">
-                      <span className="text-[#217346]">fx</span> {entry.signature}
-                    </span>
-                    <span className="shrink-0 rounded bg-[#F3F2F1] px-1.5 py-0.5 text-[9.5px] font-medium text-[#605E5C]">
-                      {entry.category}
-                    </span>
-                  </div>
-                  {entry.description && (
-                    <span className="truncate text-[10px] text-[#605E5C]">
-                      {entry.description}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          <div className="border-t border-[#E1DFDD] bg-[#FAF9F8] px-2.5 py-1 text-[10px] text-[#605E5C]">
-            Use <kbd className="rounded border border-[#C8C6C4] bg-white px-1 font-mono">↑↓</kbd> to navigate,{' '}
-            <kbd className="rounded border border-[#C8C6C4] bg-white px-1 font-mono">Tab</kbd> to insert
-          </div>
-        </div>
-      )}
-
-      {/* Active Function Call Signature Tooltip (when autocomplete isn't covering it) */}
-      {isEditing && editSource === 'bar' && acMatches.length === 0 && callContext?.entry && (
-        <div
-          data-testid="sheet-formula-signature"
-          className="absolute top-[30px] left-[146px] z-40 rounded border border-[#C8C6C4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#201F1E] shadow-md"
-        >
-          {renderSignatureWithActiveArg(callContext.entry, callContext.argIndex)}
-          {callContext.entry.description && (
-            <div className="mt-0.5 font-sans text-[10px] text-[#605E5C]">
-              {callContext.entry.description}
+      {/* Function Autocomplete Dropdown (portaled above grid & sticky headers) */}
+      {showAutocompletePopup &&
+        popupPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            data-testid="sheet-formula-autocomplete"
+            className="fixed z-[9999] w-[400px] overflow-hidden rounded border border-[#C8C6C4] bg-white shadow-lg"
+            style={{
+              top: popupPos.top,
+              left: popupPos.left,
+              maxWidth: popupPos.maxWidth,
+            }}
+          >
+            <div className="max-h-[240px] overflow-y-auto py-0.5">
+              {acMatches.map((entry, idx) => {
+                const selected = idx === acSelectedIdx;
+                return (
+                  <button
+                    key={entry.name}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      acceptAutocomplete(entry);
+                    }}
+                    onMouseEnter={() => setAcSelectedIdx(idx)}
+                    className={`flex w-full flex-col gap-0.5 px-2.5 py-1.5 text-left transition-colors ${
+                      selected ? 'bg-[#E7F2EB] text-[#185A36]' : 'text-[#201F1E] hover:bg-[#F3F2F1]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-semibold">
+                        <span className="text-[#217346]">fx</span> {entry.signature}
+                      </span>
+                      <span className="shrink-0 rounded bg-[#F3F2F1] px-1.5 py-0.5 text-[9.5px] font-medium text-[#605E5C]">
+                        {entry.category}
+                      </span>
+                    </div>
+                    {entry.description && (
+                      <span className="truncate text-[10px] text-[#605E5C]">
+                        {entry.description}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-          )}
-        </div>
-      )}
+            <div className="border-t border-[#E1DFDD] bg-[#FAF9F8] px-2.5 py-1 text-[10px] text-[#605E5C]">
+              Use <kbd className="rounded border border-[#C8C6C4] bg-white px-1 font-mono">↑↓</kbd> to navigate,{' '}
+              <kbd className="rounded border border-[#C8C6C4] bg-white px-1 font-mono">Tab</kbd> to insert
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* Active Function Call Signature Tooltip (portaled when autocomplete isn't covering it) */}
+      {showSignaturePopup &&
+        callContext?.entry &&
+        popupPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            data-testid="sheet-formula-signature"
+            className="fixed z-[9999] rounded border border-[#C8C6C4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#201F1E] shadow-md"
+            style={{
+              top: popupPos.top,
+              left: popupPos.left,
+              maxWidth: popupPos.maxWidth,
+            }}
+          >
+            {renderSignatureWithActiveArg(callContext.entry, callContext.argIndex)}
+            {callContext.entry.description && (
+              <div className="mt-0.5 font-sans text-[10px] text-[#605E5C]">
+                {callContext.entry.description}
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

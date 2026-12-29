@@ -361,3 +361,11 @@
   - `git status --short` confirmed zero Visio files modified (`src/store/useEditorStore.ts` and Visio `src/core/*` untouched).
   - `npm run typecheck` (0 errors), `npm run test` (**37/37 files, 473/473 passed**), `npm run build` (`tsc -b && vite build`, 1,972 modules, 2.04s).
 - **Open caveats:** All right-click context menus (cell, row, column, tab), full Excel/Sheets Fluent Ribbon, collapsible Format Cells / Conditional Formatting / Named Ranges inspector, and live selection aggregates in `StatusBar` arrive in **MT5**. Google Sheets URL import, print/PDF export, and workbook AutoSave arrive in **MT6**.
+
+### Pass 37.1 — Portal & Stacking-Isolation Fix for Sheets Popups
+- **Issue:** Formula autocomplete/signature dropdowns were clipped by `SheetGrid` sticky headers, Freeze Panes ribbon dropdown was clipped by `overflow-y-hidden` on the ribbon content bar, and inline cell autocomplete could be clipped by quadrant boundaries.
+- **Files touched:**
+  - `src/components/Sheets/SheetRibbon.tsx` — portaled Freeze Panes dropdown (`sheet-freeze-menu`) to `document.body` (`fixed z-[9999]`, viewport-clamped, updates on `resize` / capture-phase `scroll`, closes on outside click or `Escape`).
+  - `src/components/Sheets/SheetFormulaBar.tsx` — portaled formula autocomplete (`sheet-formula-autocomplete`) and active call signature tooltip (`sheet-formula-signature`) to `document.body` (`fixed z-[9999]`, viewport-clamped, updates on `resize` / capture-phase `scroll`).
+  - `src/components/Sheets/SheetGrid.tsx` — added CSS stacking isolation (`isolate`) on root container, gated inline cell editor & fill handle on `isActiveQuadrant` (preventing duplicate editors in frozen panes), and portaled inline cell autocomplete (`sheet-cell-autocomplete`) to `document.body` (`fixed z-[9999]`, flips above when near bottom edge).
+- **Verified:** `npm run typecheck` (0 errors), `npm run test` (**37/37 files, 473/473 passed**), `npm run build` (`tsc -b && vite build`, 1,972 modules, 2.00s). Zero Visio files or `src/core/sheets/` files modified.

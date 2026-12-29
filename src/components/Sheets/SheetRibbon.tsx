@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlignCenter,
   AlignLeft,
@@ -198,17 +199,51 @@ export function SheetRibbon() {
   const newWorkbook = useSheetStore((s) => s.newWorkbook);
 
   const [showFreezeMenu, setShowFreezeMenu] = useState(false);
-  const freezeMenuRef = useRef<HTMLDivElement | null>(null);
+  const [freezeMenuPos, setFreezeMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const freezeTriggerRef = useRef<HTMLDivElement | null>(null);
+  const freezeMenuPortalRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!showFreezeMenu) {
+      setFreezeMenuPos(null);
+      return;
+    }
+    const updatePos = () => {
+      const rect = freezeTriggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setFreezeMenuPos({
+        top: rect.bottom + 2,
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - 208)),
+      });
+    };
+    updatePos();
+    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, true);
+    return () => {
+      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
+    };
+  }, [showFreezeMenu]);
 
   useEffect(() => {
     if (!showFreezeMenu) return;
     const onDocDown = (e: MouseEvent) => {
-      if (freezeMenuRef.current && !freezeMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (freezeTriggerRef.current?.contains(target)) return;
+      if (freezeMenuPortalRef.current?.contains(target)) return;
+      setShowFreezeMenu(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
         setShowFreezeMenu(false);
       }
     };
     document.addEventListener('mousedown', onDocDown);
-    return () => document.removeEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [showFreezeMenu]);
 
   const activeSession = openWorkbooks.find((s) => s.id === activeWorkbookId);
@@ -237,7 +272,7 @@ export function SheetRibbon() {
   };
 
   const handleRibbonPaste = () => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+    if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function') {
       void navigator.clipboard
         .readText()
         .then((text) => pasteClipboard({ text }))
@@ -544,7 +579,7 @@ export function SheetRibbon() {
               </RibbonGroup>
 
               <RibbonGroup label="Window">
-                <div className="relative" ref={freezeMenuRef}>
+                <div className="relative" ref={freezeTriggerRef}>
                   <RibbonLargeButton
                     icon={<Pin className="h-5 w-5 text-[#217346]" />}
                     label="Freeze Panes"
@@ -552,61 +587,70 @@ export function SheetRibbon() {
                     title="Freeze rows and columns so they stay visible while scrolling"
                     onClick={() => setShowFreezeMenu((v) => !v)}
                   />
-                  {showFreezeMenu && (
-                    <div className="absolute top-[60px] left-0 z-50 w-[200px] rounded border border-[#C8C6C4] bg-white py-1 text-[11px] text-[#323130] shadow-lg">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFreezePanes(activeCell.row, activeCell.col);
-                          setShowFreezeMenu(false);
-                        }}
-                        className="flex w-full flex-col items-start px-3 py-1.5 text-left hover:bg-[#E7F2EB]"
+                  {showFreezeMenu &&
+                    freezeMenuPos &&
+                    typeof document !== 'undefined' &&
+                    createPortal(
+                      <div
+                        ref={freezeMenuPortalRef}
+                        data-testid="sheet-freeze-menu"
+                        className="fixed z-[9999] w-[200px] rounded border border-[#C8C6C4] bg-white py-1 text-[11px] text-[#323130] shadow-lg"
+                        style={{ top: freezeMenuPos.top, left: freezeMenuPos.left }}
                       >
-                        <span className="font-semibold text-[#201F1E]">Freeze Panes</span>
-                        <span className="text-[10px] text-[#605E5C]">
-                          Keep rows 1–{activeCell.row} and cols 1–{activeCell.col} visible
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFreezePanes(1, 0);
-                          setShowFreezeMenu(false);
-                        }}
-                        className="flex w-full flex-col items-start px-3 py-1.5 text-left hover:bg-[#E7F2EB]"
-                      >
-                        <span className="font-semibold text-[#201F1E]">Freeze Top Row</span>
-                        <span className="text-[10px] text-[#605E5C]">
-                          Keep row 1 visible while scrolling
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFreezePanes(0, 1);
-                          setShowFreezeMenu(false);
-                        }}
-                        className="flex w-full flex-col items-start px-3 py-1.5 text-left hover:bg-[#E7F2EB]"
-                      >
-                        <span className="font-semibold text-[#201F1E]">Freeze First Column</span>
-                        <span className="text-[10px] text-[#605E5C]">
-                          Keep column A visible while scrolling
-                        </span>
-                      </button>
-                      <div className="my-1 border-t border-[#EDEBE9]" />
-                      <button
-                        type="button"
-                        disabled={!isFrozen}
-                        onClick={() => {
-                          setFreezePanes(0, 0);
-                          setShowFreezeMenu(false);
-                        }}
-                        className="flex w-full items-center px-3 py-1.5 text-left hover:bg-[#E7F2EB] disabled:opacity-45"
-                      >
-                        Unfreeze Panes
-                      </button>
-                    </div>
-                  )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFreezePanes(activeCell.row, activeCell.col);
+                            setShowFreezeMenu(false);
+                          }}
+                          className="flex w-full flex-col items-start px-3 py-1.5 text-left hover:bg-[#E7F2EB]"
+                        >
+                          <span className="font-semibold text-[#201F1E]">Freeze Panes</span>
+                          <span className="text-[10px] text-[#605E5C]">
+                            Keep rows 1–{activeCell.row} and cols 1–{activeCell.col} visible
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFreezePanes(1, 0);
+                            setShowFreezeMenu(false);
+                          }}
+                          className="flex w-full flex-col items-start px-3 py-1.5 text-left hover:bg-[#E7F2EB]"
+                        >
+                          <span className="font-semibold text-[#201F1E]">Freeze Top Row</span>
+                          <span className="text-[10px] text-[#605E5C]">
+                            Keep row 1 visible while scrolling
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFreezePanes(0, 1);
+                            setShowFreezeMenu(false);
+                          }}
+                          className="flex w-full flex-col items-start px-3 py-1.5 text-left hover:bg-[#E7F2EB]"
+                        >
+                          <span className="font-semibold text-[#201F1E]">Freeze First Column</span>
+                          <span className="text-[10px] text-[#605E5C]">
+                            Keep column A visible while scrolling
+                          </span>
+                        </button>
+                        <div className="my-1 border-t border-[#EDEBE9]" />
+                        <button
+                          type="button"
+                          disabled={!isFrozen}
+                          onClick={() => {
+                            setFreezePanes(0, 0);
+                            setShowFreezeMenu(false);
+                          }}
+                          className="flex w-full items-center px-3 py-1.5 text-left hover:bg-[#E7F2EB] disabled:opacity-45"
+                        >
+                          Unfreeze Panes
+                        </button>
+                      </div>,
+                      document.body,
+                    )}
                 </div>
               </RibbonGroup>
 

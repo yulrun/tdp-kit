@@ -10,6 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   cellKey,
   colToLetter,
@@ -419,6 +420,31 @@ export function SheetGrid({
     if (cellAcDismissedFor === `${cellFnToken.start}:${cellFnToken.prefix}`) return [];
     return filterFunctionCatalog(cellFnToken.prefix, 8);
   }, [cellFnToken, cellAcDismissedFor]);
+
+  const [cellAcPos, setCellAcPos] = useState<{ top: number; left: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!isEditing || editSource !== 'cell' || cellAcMatches.length === 0) {
+      setCellAcPos(null);
+      return;
+    }
+    const updatePos = () => {
+      const rect = cellEditorRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const flipAbove = rect.bottom + 190 > window.innerHeight;
+      setCellAcPos({
+        top: flipAbove ? Math.max(8, rect.top - 188) : rect.bottom + 2,
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - 288)),
+      });
+    };
+    updatePos();
+    window.addEventListener('resize', updatePos);
+    window.addEventListener('scroll', updatePos, true);
+    return () => {
+      window.removeEventListener('resize', updatePos);
+      window.removeEventListener('scroll', updatePos, true);
+    };
+  }, [isEditing, editSource, cellAcMatches.length, viewport, draft]);
 
   useEffect(() => {
     setCellAcIdx(0);
@@ -1210,7 +1236,7 @@ export function SheetGrid({
     );
   };
 
-  const renderOverlays = (originTop: number, originLeft: number, allowFillHandle: boolean) => {
+  const renderOverlays = (originTop: number, originLeft: number, isActiveQuadrant: boolean) => {
     const selRect = getCellRect(
       normSelection.startRow,
       normSelection.startCol,
@@ -1328,7 +1354,7 @@ export function SheetGrid({
         )}
 
         {/* Fill handle square at bottom-right of selection */}
-        {allowFillHandle && !isEditing && (
+        {isActiveQuadrant && !isEditing && (
           <div
             data-testid="sheet-fill-handle"
             title="Drag to fill series, double-click to fill down"
@@ -1346,7 +1372,7 @@ export function SheetGrid({
         )}
 
         {/* Inline cell editor */}
-        {isEditing && editSource === 'cell' && (
+        {isActiveQuadrant && isEditing && editSource === 'cell' && (
           <div
             className="absolute"
             style={{
@@ -1425,33 +1451,41 @@ export function SheetGrid({
               }}
             />
 
-            {cellAcMatches.length > 0 && (
-              <div className="absolute top-full left-0 z-50 mt-0.5 w-[280px] overflow-hidden rounded border border-[#C8C6C4] bg-white shadow-lg">
-                <div className="max-h-[180px] overflow-y-auto py-0.5">
-                  {cellAcMatches.map((entry, idx) => (
-                    <button
-                      key={entry.name}
-                      type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        acceptCellAutocomplete(entry);
-                      }}
-                      onMouseEnter={() => setCellAcIdx(idx)}
-                      className={`flex w-full items-center justify-between gap-2 px-2 py-1 text-left font-mono text-[10.5px] ${
-                        idx === cellAcIdx
-                          ? 'bg-[#E7F2EB] font-semibold text-[#185A36]'
-                          : 'text-[#201F1E] hover:bg-[#F3F2F1]'
-                      }`}
-                    >
-                      <span className="truncate">{entry.signature}</span>
-                      <span className="shrink-0 text-[9px] font-sans text-[#605E5C]">
-                        {entry.category}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            {cellAcMatches.length > 0 &&
+              cellAcPos &&
+              typeof document !== 'undefined' &&
+              createPortal(
+                <div
+                  data-testid="sheet-cell-autocomplete"
+                  className="fixed z-[9999] w-[280px] overflow-hidden rounded border border-[#C8C6C4] bg-white shadow-lg"
+                  style={{ top: cellAcPos.top, left: cellAcPos.left }}
+                >
+                  <div className="max-h-[180px] overflow-y-auto py-0.5">
+                    {cellAcMatches.map((entry, idx) => (
+                      <button
+                        key={entry.name}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          acceptCellAutocomplete(entry);
+                        }}
+                        onMouseEnter={() => setCellAcIdx(idx)}
+                        className={`flex w-full items-center justify-between gap-2 px-2 py-1 text-left font-mono text-[10.5px] ${
+                          idx === cellAcIdx
+                            ? 'bg-[#E7F2EB] font-semibold text-[#185A36]'
+                            : 'text-[#201F1E] hover:bg-[#F3F2F1]'
+                        }`}
+                      >
+                        <span className="truncate">{entry.signature}</span>
+                        <span className="shrink-0 text-[9px] font-sans text-[#605E5C]">
+                          {entry.category}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>,
+                document.body,
+              )}
           </div>
         )}
       </>
@@ -1589,7 +1623,7 @@ export function SheetGrid({
   const activeInTopLeft = activeCell.row < frozenRows && activeCell.col < frozenCols;
 
   return (
-    <div className="relative flex flex-1 overflow-hidden">
+    <div className="relative isolate flex flex-1 overflow-hidden">
       <style>{`@keyframes tdp-marching-ants { to { stroke-dashoffset: -18; } }`}</style>
 
       {/* Scrollable Virtualized Host */}
