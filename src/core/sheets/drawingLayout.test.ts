@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { OpcPackage, parseXml } from '../formats/vsdx/opcPackage';
@@ -22,7 +22,12 @@ import { cloneWorksheet, createEmptyWorkbook } from './workbookFactory';
 import { computeQuadrantDrawingLayout, EMU_PER_PX } from './drawingLayout';
 import type { SDrawingShape, SParseWarning, SWorksheet } from '../../types/sheets';
 
-const TEMPLATES_XLSX_PATH = resolve(process.cwd(), 'References/excel/templates.xlsx');
+const TEMPLATES_CANDIDATES = [
+  resolve(process.cwd(), 'References/excel/templates.xlsx'),
+  resolve(process.cwd(), 'references/excel/templates.xlsx'),
+];
+const TEMPLATES_XLSX_PATH = TEMPLATES_CANDIDATES.find((p) => existsSync(p)) ?? TEMPLATES_CANDIDATES[0];
+const hasTemplatesXlsx = existsSync(TEMPLATES_XLSX_PATH);
 
 function buildLayoutHelpers(ws: SWorksheet, zoom = 1) {
   const rowCount = Math.max(ws.rowCount, 100);
@@ -34,7 +39,7 @@ function buildLayoutHelpers(ws: SWorksheet, zoom = 1) {
   return { rowCount, colCount, rowLayout, colLayout, defaultRowHeightPx, defaultColWidthPx };
 }
 
-describe('Excel DrawingML — templates.xlsx real fixture', () => {
+describe.skipIf(!hasTemplatesXlsx)('Excel DrawingML — templates.xlsx real fixture', () => {
   it('parses all 66 lines on sheet 5A and ignores a14:hiddenFill', async () => {
     const raw = new Uint8Array(readFileSync(TEMPLATES_XLSX_PATH));
     const wb = await readXlsxBytes(raw, 'templates.xlsx');
@@ -479,5 +484,114 @@ describe('Excel DrawingML — parser & layout features', () => {
     expect(reparsed.sheets[0].drawings![0].stroke?.tailEnd?.type).toBe('triangle');
     expect(reparsed.sheets[0].drawings![1].text).toBe('Synthetic Note');
     expect(reparsed.sheets[0].drawings![1].fill).toEqual({ type: 'solid', color: '#E8F4FA' });
+  });
+
+  it('discovers drawings via .rels only, ignores a14:hiddenFill, preserves round cap, and isolates duplicated sheet drawings', async () => {
+    const pkg = OpcPackage.createEmpty();
+    pkg.setXml(
+      '[Content_Types].xml',
+      parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>
+</Types>`),
+    );
+    pkg.setXml(
+      '_rels/.rels',
+      parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`),
+    );
+    pkg.setXml(
+      'xl/workbook.xml',
+      parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Sheet1" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>`),
+    );
+    pkg.setXml(
+      'xl/_rels/workbook.xml.rels',
+      parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`),
+    );
+    // Intentionally omit <drawing r:id="..."/> on sheet1.xml to test .rels-only discovery
+    pkg.setXml(
+      'xl/worksheets/sheet1.xml',
+      parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+           xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheetData/>
+</worksheet>`),
+    );
+    pkg.setXml(
+      'xl/worksheets/_rels/sheet1.xml.rels',
+      parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
+</Relationships>`),
+    );
+    pkg.setXml(
+      'xl/drawings/drawing1.xml',
+      parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+          xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">
+  <xdr:twoCellAnchor>
+    <xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+    <xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>4</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+    <xdr:sp>
+      <xdr:nvSpPr><xdr:cNvPr id="2" name="Line 1"/><xdr:cNvSpPr/></xdr:nvSpPr>
+      <xdr:spPr>
+        <a:xfrm><a:off x="0" y="0"/><a:ext cx="190500" cy="190500"/></a:xfrm>
+        <a:prstGeom prst="line"><a:avLst/></a:prstGeom>
+        <a:noFill/>
+        <a:ln w="9525"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:round/><a:headEnd/><a:tailEnd/></a:ln>
+        <a:extLst>
+          <a:ext uri="{HIDDEN}">
+            <a14:hiddenFill><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a14:hiddenFill>
+          </a:ext>
+        </a:extLst>
+      </xdr:spPr>
+    </xdr:sp>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+</xdr:wsDr>`),
+    );
+
+    const rawBytes = await pkg.toBytes();
+    const wb = await readXlsxBytes(rawBytes, 'rels-only.xlsx');
+    expect(wb.sheets.length).toBe(1);
+    const orig = wb.sheets[0];
+    expect(orig.drawingPath).toBe('xl/drawings/drawing1.xml');
+    expect(orig.drawings?.length).toBe(1);
+    expect(orig.drawings![0].preset).toBe('line');
+    expect(orig.drawings![0].fill?.type).toBe('none');
+    expect(orig.drawings![0].stroke?.cap).toBe('rnd');
+
+    const copy = cloneWorksheet(orig);
+    copy.id = `${orig.id}-copy`;
+    copy.name = 'Sheet1 (2)';
+    wb.sheets.push(copy);
+
+    const savedBytes = await writeXlsxBytes(wb, 'xlsx');
+    const savedPkg = await OpcPackage.fromBytes(savedBytes);
+    expect(savedPkg.hasPart('xl/drawings/drawing1.xml')).toBe(true);
+    expect(savedPkg.hasPart('xl/drawings/drawing2.xml')).toBe(true);
+    expect(savedPkg.getText('xl/worksheets/sheet1.xml') ?? '').toMatch(/<drawing r:id="[^"]+"\/>/);
+    expect(savedPkg.getText('xl/worksheets/sheet2.xml') ?? '').toMatch(/<drawing r:id="[^"]+"\/>/);
+
+    const reparsed = await readXlsxBytes(savedBytes, 'rels-only-dup.xlsx');
+    expect(reparsed.sheets[0].drawings?.length).toBe(1);
+    expect(reparsed.sheets[1].drawings?.length).toBe(1);
+    expect(reparsed.sheets[0].drawingPath).not.toBe(reparsed.sheets[1].drawingPath);
   });
 });
