@@ -34,6 +34,7 @@ import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { SCellRef, SRangeRef } from '@/types/sheets';
 import { SheetContextMenu, type SheetContextMenuItem } from './SheetContextMenu';
+import { SheetPrintPreviewDialog } from './SheetPrintPreviewDialog';
 import {
   SheetDimensionDialog,
   SheetFindReplacePanel,
@@ -1044,6 +1045,8 @@ export function SheetWorkspace() {
           onClose={() => setDimensionDialog(null)}
         />
       )}
+
+      <SheetPrintPreviewDialog />
     </div>
   );
 }

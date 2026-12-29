@@ -6,6 +6,7 @@ import { resolvePageCell } from '@/core/shapesheet/inheritance';
 import {
   buildWorksheetPrintPlan,
   renderWorksheetTileToSvgString,
+  type SheetPrintOptions,
   type SheetPrintPlan,
 } from '@/core/sheets/formats/print/sheetPrint';
 import { useEditorStore } from '@/store/useEditorStore';
@@ -65,9 +66,13 @@ function upsertPrintPageStyle(paperWidth: number, paperHeight: number): void {
   }
 }
 
-export function triggerBrowserPrint(): void {
+export function triggerBrowserPrint(sheetOptions?: SheetPrintOptions): void {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent(PREPARE_PRINT_EVENT));
+  window.dispatchEvent(
+    new CustomEvent<SheetPrintOptions | undefined>(PREPARE_PRINT_EVENT, {
+      detail: sheetOptions,
+    }),
+  );
   window.print();
 }
 
@@ -96,7 +101,11 @@ export function PrintSheetView() {
   }, []);
 
   useLayoutEffect(() => {
-    const preparePrint = () => {
+    const preparePrint = (evt?: Event) => {
+      const sheetPrintOptions =
+        evt instanceof CustomEvent
+          ? (evt.detail as SheetPrintOptions | undefined)
+          : undefined;
       const workspaceState = useWorkspaceStore.getState();
       const sheetState = useSheetStore.getState();
       if (workspaceState.activeMode === 'sheet' && sheetState.hasOpenWorkbook) {
@@ -110,7 +119,7 @@ export function PrintSheetView() {
           flushSync(() => setSnapshot(null));
           return;
         }
-        const plan = buildWorksheetPrintPlan(ws);
+        const plan = buildWorksheetPrintPlan(ws, sheetPrintOptions);
         upsertPrintPageStyle(plan.paperWidthIn, plan.paperHeightIn);
         const tileSvgs = plan.tiles.map((tile) =>
           renderWorksheetTileToSvgString(wb, ws, plan, tile),
@@ -182,6 +191,11 @@ export function PrintSheetView() {
             style={{
               width: `${plan.paperWidthIn}in`,
               height: `${plan.paperHeightIn}in`,
+              paddingLeft: `${plan.marginLeftIn}in`,
+              paddingRight: `${plan.marginRightIn}in`,
+              paddingTop: `${plan.marginTopIn}in`,
+              paddingBottom: `${plan.marginBottomIn}in`,
+              boxSizing: 'border-box',
               position: 'relative',
               overflow: 'hidden',
               background: '#FFFFFF',
@@ -189,7 +203,10 @@ export function PrintSheetView() {
           >
             <div
               className="[&>svg]:block [&>svg]:h-full [&>svg]:w-full"
-              style={{ width: '100%', height: '100%' }}
+              style={{
+                width: `${plan.printableWidthIn}in`,
+                height: `${plan.printableHeightIn}in`,
+              }}
               dangerouslySetInnerHTML={{ __html: tileSvgs[idx] ?? '' }}
             />
           </div>

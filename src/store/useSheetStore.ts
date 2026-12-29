@@ -273,6 +273,7 @@ export interface SheetStoreState {
   formulaAudit: FormulaAuditState | null;
   showFindReplace: boolean;
   findReplaceMode: 'find' | 'replace';
+  showPrintPreview: boolean;
   zoom: number;
   statusMessage: string | null;
   activeCell: SCellRef;
@@ -346,6 +347,7 @@ export interface SheetStoreState {
   traceDependents: (targetCell?: SCellRef, sheetId?: string) => void;
   clearFormulaAudit: () => void;
   setShowFindReplace: (open: boolean, mode?: 'find' | 'replace') => void;
+  setShowPrintPreview: (open: boolean) => void;
 
   // MT5 Formatting & Editing Actions
   applyStylePatchToSelection: (patch: SStylePatch, label?: string, range?: SRangeRef) => void;
@@ -428,6 +430,7 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   formulaAudit: null,
   showFindReplace: false,
   findReplaceMode: 'find',
+  showPrintPreview: false,
   zoom: 1,
   statusMessage: null,
   activeCell: DEFAULT_CELL_REF,
@@ -1471,6 +1474,8 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       showFindReplace: open,
       findReplaceMode: mode ?? state.findReplaceMode,
     })),
+
+  setShowPrintPreview: (open) => set({ showPrintPreview: open }),
 
   applyStylePatchToSelection: (patch, label = 'Format Cells', range) => {
     set((curr) =>
@@ -2658,6 +2663,7 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       formulaAudit: null,
       showFindReplace: false,
       findReplaceMode: 'find',
+      showPrintPreview: false,
       zoom: 1,
       statusMessage: null,
       activeCell: DEFAULT_CELL_REF,

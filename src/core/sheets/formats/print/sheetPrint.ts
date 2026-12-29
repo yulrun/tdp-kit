@@ -32,6 +32,11 @@ const PRINT_DPI = 96;
 const HEADING_COL_WIDTH_PX = 38;
 const HEADING_ROW_HEIGHT_PX = 20;
 
+export interface SheetPrintOptions {
+  selectionRange?: SRangeRef;
+  printScope?: 'activeSheet' | 'selection';
+}
+
 export interface SheetPaperDimensionsIn {
   width: number;
   height: number;
@@ -62,6 +67,8 @@ export interface SheetPrintPlan {
   scale: number;
   showGridlines: boolean;
   showHeadings: boolean;
+  horizontalCentered: boolean;
+  verticalCentered: boolean;
   usedRange: SRangeRef;
   rowOffsets: Float64Array;
   colOffsets: Float64Array;
@@ -109,7 +116,16 @@ function escapeXml(str: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function resolvePrintBounds(ws: SWorksheet): SRangeRef {
+function resolvePrintBounds(ws: SWorksheet, options?: SheetPrintOptions): SRangeRef {
+  if (options?.printScope === 'selection' && options.selectionRange) {
+    const r = options.selectionRange;
+    return {
+      startRow: Math.max(0, Math.min(r.startRow, r.endRow)),
+      startCol: Math.max(0, Math.min(r.startCol, r.endCol)),
+      endRow: Math.max(0, Math.max(r.startRow, r.endRow)),
+      endCol: Math.max(0, Math.max(r.startCol, r.endCol)),
+    };
+  }
   const used = getWorksheetUsedBounds(ws);
   let maxRow = used.maxRow;
   let maxCol = used.maxCol;
@@ -158,7 +174,10 @@ function partitionAxisForPrint(
  * Computes pagination tiles for a worksheet honoring `printSetup` (paper size,
  * orientation, margins, scale, fitToWidth/Height, gridlines, headings, printArea).
  */
-export function buildWorksheetPrintPlan(ws: SWorksheet): SheetPrintPlan {
+export function buildWorksheetPrintPlan(
+  ws: SWorksheet,
+  options?: SheetPrintOptions,
+): SheetPrintPlan {
   const ps = ws.printSetup;
   const orientation = ps?.orientation ?? 'portrait';
   const paper = getPaperSizeInches(ps?.paperSize ?? 1, orientation);
@@ -173,8 +192,10 @@ export function buildWorksheetPrintPlan(ws: SWorksheet): SheetPrintPlan {
 
   const showGridlines = ps?.gridLines ?? ws.showGridlines;
   const showHeadings = ps?.headings ?? false;
+  const horizontalCentered = Boolean(ps?.horizontalCentered);
+  const verticalCentered = Boolean(ps?.verticalCentered);
 
-  const usedRange = resolvePrintBounds(ws);
+  const usedRange = resolvePrintBounds(ws, options);
   const rowCount = Math.max(usedRange.endRow + 1, 1);
   const colCount = Math.max(usedRange.endCol + 1, 1);
 
@@ -202,15 +223,17 @@ export function buildWorksheetPrintPlan(ws: SWorksheet): SheetPrintPlan {
   const printableHeightPx = printableHeightIn * PRINT_DPI;
 
   let scale = Math.max(0.1, Math.min(4, (ps?.scale ?? 100) / 100));
-  if (ps?.fitToWidth && ps.fitToWidth > 0) {
-    const targetW = printableWidthPx * ps.fitToWidth;
-    scale = Math.min(scale, targetW / totalContentW);
+  const hasFitW = Boolean(ps?.fitToWidth && ps.fitToWidth > 0);
+  const hasFitH = Boolean(ps?.fitToHeight && ps.fitToHeight > 0);
+  if (hasFitW || hasFitH) {
+    const fitScaleW = hasFitW
+      ? (printableWidthPx * ps!.fitToWidth!) / totalContentW
+      : Number.POSITIVE_INFINITY;
+    const fitScaleH = hasFitH
+      ? (printableHeightPx * ps!.fitToHeight!) / totalContentH
+      : Number.POSITIVE_INFINITY;
+    scale = Math.max(0.1, Math.min(1, fitScaleW, fitScaleH));
   }
-  if (ps?.fitToHeight && ps.fitToHeight > 0) {
-    const targetH = printableHeightPx * ps.fitToHeight;
-    scale = Math.min(scale, targetH / totalContentH);
-  }
-  scale = Math.max(0.1, scale);
 
   const headingOffsetW = showHeadings ? HEADING_COL_WIDTH_PX : 0;
   const headingOffsetH = showHeadings ? HEADING_ROW_HEIGHT_PX : 0;
@@ -266,6 +289,8 @@ export function buildWorksheetPrintPlan(ws: SWorksheet): SheetPrintPlan {
     scale,
     showGridlines,
     showHeadings,
+    horizontalCentered,
+    verticalCentered,
     usedRange,
     rowOffsets,
     colOffsets,
@@ -294,10 +319,24 @@ export function renderWorksheetTileToSvgString(
   const cfEval = evaluateWorksheetConditionalFormatting(ws, workbook);
   const parts: string[] = [];
 
+  const vbW = printableWpx / plan.scale;
+  const vbH = printableHpx / plan.scale;
+  const centerOffsetX = plan.horizontalCentered
+    ? Math.max(0, (vbW - tile.contentWidthPx) / 2)
+    : 0;
+  const centerOffsetY = plan.verticalCentered
+    ? Math.max(0, (vbH - tile.contentHeightPx) / 2)
+    : 0;
+
   parts.push(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${printableWpx.toFixed(2)}" height="${printableHpx.toFixed(2)}" viewBox="0 0 ${(printableWpx / plan.scale).toFixed(2)} ${(printableHpx / plan.scale).toFixed(2)}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${printableWpx.toFixed(2)}" height="${printableHpx.toFixed(2)}" viewBox="0 0 ${vbW.toFixed(2)} ${vbH.toFixed(2)}">`,
   );
   parts.push('<rect x="0" y="0" width="100%" height="100%" fill="#FFFFFF"/>');
+  if (centerOffsetX > 0 || centerOffsetY > 0) {
+    parts.push(
+      `<g transform="translate(${centerOffsetX.toFixed(2)}, ${centerOffsetY.toFixed(2)})">`,
+    );
+  }
 
   // Optional Row/Col Headings
   if (plan.showHeadings) {
@@ -536,6 +575,9 @@ export function renderWorksheetTileToSvgString(
     }
   }
 
+  if (centerOffsetX > 0 || centerOffsetY > 0) {
+    parts.push('</g>');
+  }
   parts.push('</svg>');
   return parts.join('');
 }
@@ -545,7 +587,7 @@ export function renderWorksheetTileToSvgString(
  */
 export async function exportWorkbookToPdf(
   workbook: SWorkbook,
-  options?: { sheetIds?: string[] },
+  options?: { sheetIds?: string[] } & SheetPrintOptions,
 ): Promise<Uint8Array> {
   const targetSheets = options?.sheetIds?.length
     ? workbook.sheets.filter((s) => options.sheetIds!.includes(s.id))
@@ -572,7 +614,7 @@ export async function exportWorkbookToPdf(
   let pdf: jsPDF | null = null;
 
   for (const ws of sheetsToExport) {
-    const plan = buildWorksheetPrintPlan(ws);
+    const plan = buildWorksheetPrintPlan(ws, options);
     for (const tile of plan.tiles) {
       if (pdf === null) {
         pdf = new jsPDF({

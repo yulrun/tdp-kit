@@ -71,7 +71,6 @@ import {
   resolveFreezePanesTarget,
 } from '@/core/sheets/styleUtils';
 import { exportWorkbookToPdf } from '@/core/sheets/formats/print/sheetPrint';
-import { triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -1330,15 +1329,27 @@ export function SheetRibbon() {
                     <select
                       aria-label="Page margins"
                       value={
-                        printSetup?.marginLeft === 0.25
-                          ? 'narrow'
-                          : printSetup?.marginLeft === 1
-                            ? 'wide'
-                            : 'normal'
+                        printSetup?.marginLeft === 0 &&
+                        printSetup?.marginRight === 0 &&
+                        printSetup?.marginTop === 0 &&
+                        printSetup?.marginBottom === 0
+                          ? 'none'
+                          : printSetup?.marginLeft === 0.25
+                            ? 'narrow'
+                            : printSetup?.marginLeft === 1
+                              ? 'wide'
+                              : 'normal'
                       }
                       onChange={(e) => {
                         const v = e.target.value;
-                        if (v === 'narrow') {
+                        if (v === 'none') {
+                          updatePrintSetup({
+                            marginTop: 0,
+                            marginBottom: 0,
+                            marginLeft: 0,
+                            marginRight: 0,
+                          });
+                        } else if (v === 'narrow') {
                           updatePrintSetup({
                             marginTop: 0.5,
                             marginBottom: 0.5,
@@ -1363,6 +1374,7 @@ export function SheetRibbon() {
                       }}
                       className="h-[22px] w-[88px] rounded border border-[#C8C6C4] bg-white px-1 text-[10.5px]"
                     >
+                      <option value="none">None (0&quot;)</option>
                       <option value="normal">Normal</option>
                       <option value="narrow">Narrow</option>
                       <option value="wide">Wide</option>
@@ -1372,10 +1384,22 @@ export function SheetRibbon() {
                     <span className="w-12 text-[#605E5C]">Scale</span>
                     <select
                       aria-label="Print scale"
-                      value={printSetup?.fitToWidth === 1 ? 'fit1' : String(printSetup?.scale ?? 100)}
+                      value={
+                        printSetup?.fitToWidth === 1 && printSetup?.fitToHeight === 1
+                          ? 'fit1'
+                          : printSetup?.fitToWidth === 1 && !printSetup?.fitToHeight
+                            ? 'fitCols'
+                            : printSetup?.fitToHeight === 1 && !printSetup?.fitToWidth
+                              ? 'fitRows'
+                              : String(printSetup?.scale ?? 100)
+                      }
                       onChange={(e) => {
                         if (e.target.value === 'fit1') {
                           updatePrintSetup({ fitToWidth: 1, fitToHeight: 1 });
+                        } else if (e.target.value === 'fitCols') {
+                          updatePrintSetup({ fitToWidth: 1, fitToHeight: undefined });
+                        } else if (e.target.value === 'fitRows') {
+                          updatePrintSetup({ fitToWidth: undefined, fitToHeight: 1 });
                         } else {
                           updatePrintSetup({
                             scale: Number(e.target.value),
@@ -1390,6 +1414,8 @@ export function SheetRibbon() {
                       <option value="75">75%</option>
                       <option value="50">50%</option>
                       <option value="fit1">Fit 1 Page</option>
+                      <option value="fitCols">Fit Cols</option>
+                      <option value="fitRows">Fit Rows</option>
                     </select>
                   </div>
                 </div>
@@ -1421,13 +1447,33 @@ export function SheetRibbon() {
                     onClick={() => updatePrintSetup({ headings: !printSetup?.headings })}
                   />
                 </div>
+                <div className="flex flex-col gap-0.5">
+                  <RibbonSmallButton
+                    label="Center Horiz"
+                    active={Boolean(printSetup?.horizontalCentered)}
+                    onClick={() =>
+                      updatePrintSetup({
+                        horizontalCentered: !printSetup?.horizontalCentered,
+                      })
+                    }
+                  />
+                  <RibbonSmallButton
+                    label="Center Vert"
+                    active={Boolean(printSetup?.verticalCentered)}
+                    onClick={() =>
+                      updatePrintSetup({
+                        verticalCentered: !printSetup?.verticalCentered,
+                      })
+                    }
+                  />
+                </div>
               </RibbonGroup>
               <RibbonGroup label="Print & Export">
                 <RibbonLargeButton
                   icon={<Printer className="h-5 w-5 text-[#217346]" />}
                   label="Print"
-                  title="Print active worksheet using Page Setup"
-                  onClick={() => triggerBrowserPrint()}
+                  title="Open Print Preview & Page Setup"
+                  onClick={() => useSheetStore.getState().setShowPrintPreview(true)}
                 />
                 <RibbonLargeButton
                   icon={<Download className="h-5 w-5 text-[#217346]" />}

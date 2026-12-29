@@ -474,10 +474,21 @@ function buildWorksheetXml(
   // Print options & margins & page setup
   if (ws.printSetup) {
     const ps = ws.printSetup;
-    if (ps.gridLines !== undefined || ps.headings !== undefined) {
+    if (
+      ps.gridLines !== undefined ||
+      ps.headings !== undefined ||
+      ps.horizontalCentered !== undefined ||
+      ps.verticalCentered !== undefined
+    ) {
       const pAttrs: string[] = [];
       if (ps.gridLines !== undefined) pAttrs.push(`gridLines="${ps.gridLines ? '1' : '0'}"`);
       if (ps.headings !== undefined) pAttrs.push(`headings="${ps.headings ? '1' : '0'}"`);
+      if (ps.horizontalCentered !== undefined) {
+        pAttrs.push(`horizontalCentered="${ps.horizontalCentered ? '1' : '0'}"`);
+      }
+      if (ps.verticalCentered !== undefined) {
+        pAttrs.push(`verticalCentered="${ps.verticalCentered ? '1' : '0'}"`);
+      }
       parts.push(`<printOptions ${pAttrs.join(' ')}/>`);
     }
     if (

@@ -823,6 +823,12 @@ function parseWorksheet(
       if (printOptionsEl.getAttribute('headings') !== null) {
         setup.headings = parseBoolAttr(printOptionsEl.getAttribute('headings'));
       }
+      if (printOptionsEl.getAttribute('horizontalCentered') !== null) {
+        setup.horizontalCentered = parseBoolAttr(printOptionsEl.getAttribute('horizontalCentered'));
+      }
+      if (printOptionsEl.getAttribute('verticalCentered') !== null) {
+        setup.verticalCentered = parseBoolAttr(printOptionsEl.getAttribute('verticalCentered'));
+      }
     }
     ws.printSetup = setup;
   }

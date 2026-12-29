@@ -637,6 +637,10 @@ export function BackstageMenu() {
 
   const handlePrintPreview = () => {
     setShowBackstage(false);
+    if (isSheetActive) {
+      useSheetStore.getState().setShowPrintPreview(true);
+      return;
+    }
     setTimeout(() => {
       triggerBrowserPrint();
     }, 60);

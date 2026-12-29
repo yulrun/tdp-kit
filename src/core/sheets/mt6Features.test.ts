@@ -152,6 +152,52 @@ describe('MT6 Google Sheets, Print/PDF, AutoSave & Interactive Lines', () => {
     expect(header).toBe('%PDF-');
   });
 
+  it('supports zero margins, horizontal/vertical centering, print selection, and OOXML round-trip', async () => {
+    const wb = createEmptyWorkbook('PrintOptions.xlsx');
+    const ws = wb.sheets[0];
+    ws.cells['0:0'] = { type: 'string', value: 'OutsideA1' };
+    ws.cells['1:1'] = { type: 'string', value: 'InsideB2' };
+    ws.cells['2:2'] = { type: 'string', value: 'InsideC3' };
+    ws.printSetup = {
+      orientation: 'portrait',
+      paperSize: 1,
+      marginTop: 0,
+      marginBottom: 0,
+      marginLeft: 0,
+      marginRight: 0,
+      horizontalCentered: true,
+      verticalCentered: true,
+      fitToWidth: 1,
+      fitToHeight: 1,
+    };
+
+    const plan = buildWorksheetPrintPlan(ws, {
+      printScope: 'selection',
+      selectionRange: { startRow: 1, startCol: 1, endRow: 2, endCol: 2 },
+    });
+    expect(plan.printableWidthIn).toBe(plan.paperWidthIn);
+    expect(plan.printableHeightIn).toBe(plan.paperHeightIn);
+    expect(plan.horizontalCentered).toBe(true);
+    expect(plan.verticalCentered).toBe(true);
+    expect(plan.usedRange).toEqual({
+      startRow: 1,
+      startCol: 1,
+      endRow: 2,
+      endCol: 2,
+    });
+
+    const svg = renderWorksheetTileToSvgString(wb, ws, plan, plan.tiles[0]);
+    expect(svg).toContain('InsideB2');
+    expect(svg).not.toContain('OutsideA1');
+    expect(svg).toContain('<g transform="translate(');
+
+    const bytes = await writeXlsxBytes(wb);
+    const reloaded = await readXlsxBytes(bytes, 'PrintOptions.xlsx');
+    expect(reloaded.sheets[0].printSetup?.horizontalCentered).toBe(true);
+    expect(reloaded.sheets[0].printSetup?.verticalCentered).toBe(true);
+    expect(reloaded.sheets[0].printSetup?.marginLeft).toBe(0);
+  });
+
   it('creates, reverses, undoes, and round-trips interactive line shapes in .xlsx', async () => {
     const rowOffsets = [0, 20, 40, 60, 80];
     const colOffsets = [0, 80, 160, 240, 320];

@@ -148,6 +148,8 @@ export interface SPrintSetup {
   marginRight?: number;
   gridLines?: boolean;
   headings?: boolean;
+  horizontalCentered?: boolean;
+  verticalCentered?: boolean;
 }
 
 export type SConditionalFormatOperator =
