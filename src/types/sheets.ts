@@ -26,7 +26,9 @@ export type SCellErrorCode =
   | '#NULL!'
   | '#NUM!'
   | '#REF!'
-  | '#VALUE!';
+  | '#VALUE!'
+  | '#SPILL!'
+  | '#CALC!';
 
 export type SCellValue = string | number | boolean | null;
 
@@ -95,6 +97,7 @@ export interface SCell {
   value: SCellValue;
   type: SCellValueType;
   formula?: string; // stored without leading '=' (e.g. "SUM(A1:A5)")
+  spilledFrom?: string; // anchor cellKey "row:col" for dynamic array spill outputs
   styleId?: string;
   comment?: string;
   hyperlink?: string;
@@ -198,4 +201,6 @@ export interface OpenWorkbookSession {
   canRedo: boolean;
   undoLabel: string | null;
   redoLabel: string | null;
+  circularRefs: string[];
+  formulaCount: number;
 }

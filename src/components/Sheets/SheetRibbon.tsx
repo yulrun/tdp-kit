@@ -20,6 +20,7 @@ import {
   Percent,
   Plus,
   Printer,
+  RefreshCw,
   Rows3,
   Scissors,
   Sigma,
@@ -143,6 +144,7 @@ export function SheetRibbon() {
   const showHeadings = useSheetStore((s) => s.showHeadings);
   const toggleSheetViewOption = useSheetStore((s) => s.toggleSheetViewOption);
   const addWorksheet = useSheetStore((s) => s.addWorksheet);
+  const recalculateWorkbook = useSheetStore((s) => s.recalculateWorkbook);
   const setZoom = useSheetStore((s) => s.setZoom);
   const zoom = useSheetStore((s) => s.zoom);
   const newWorkbook = useSheetStore((s) => s.newWorkbook);
@@ -374,12 +376,12 @@ export function SheetRibbon() {
           )}
 
           {activeRibbonTab === 'formulas' && (
-            <RibbonGroup label="Function Library">
+            <RibbonGroup label="Calculation">
               <RibbonLargeButton
-                icon={<Sigma className="h-5 w-5 text-[#217346]" />}
-                label="Functions"
-                disabled
-                title="Excel & Google Sheets Formula Engine arrives in Stage 3 (MT3)"
+                icon={<RefreshCw className="h-5 w-5 text-[#217346]" />}
+                label="Recalculate"
+                title="Recalculate all formulas in the active workbook"
+                onClick={() => recalculateWorkbook()}
               />
             </RibbonGroup>
           )}

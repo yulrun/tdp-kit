@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { AlertTriangle, FileSpreadsheet, Plus, X } from 'lucide-react';
 import { cellKey, colToLetter, formatA1 } from '@/core/sheets/cellAddress';
+import { formatCellValueWithStyle } from '@/core/sheets/numberFormat';
 import {
   DEFAULT_CELL_STYLE,
-  formatCellDisplayValue,
   formatCellInput,
   getWorksheetUsedBounds,
 } from '@/core/sheets/workbookFactory';
@@ -213,7 +213,7 @@ export function SheetWorkspace() {
                 (e.currentTarget as HTMLInputElement).blur();
               }
             }}
-            placeholder="Enter value or formula (formula evaluation engine arrives in MT3)"
+            placeholder="Enter value or formula (e.g. =SUM(A1:A10))"
             className="h-[20px] flex-1 rounded-[2px] border border-[#C8C6C4] bg-white px-2 text-[11px] text-[#323130] placeholder-[#8A8886] outline-none focus:border-[#217346]"
           />
         </div>
@@ -239,9 +239,20 @@ export function SheetWorkspace() {
             </span>
           )}
         </div>
-        <span className="shrink-0 text-[10.5px] text-[#217346]/90">
-          Stage 2 live file I/O active — formula recalculation engine next (MT3)
-        </span>
+        <div className="flex shrink-0 items-center gap-2 text-[10.5px] text-[#217346]/90">
+          <span>
+            {session.formulaCount} formula{session.formulaCount === 1 ? '' : 's'}
+          </span>
+          {session.circularRefs.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded bg-[#FDE7E9] px-1.5 py-0.5 text-[10px] font-semibold text-[#A4262C]">
+              <AlertTriangle className="h-3 w-3" />
+              Circular ref: {session.circularRefs.slice(0, 3).join(', ')}
+              {session.circularRefs.length > 3
+                ? ` (+${session.circularRefs.length - 3})`
+                : ''}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Spreadsheet Grid */}
@@ -308,15 +319,36 @@ export function SheetWorkspace() {
                     const style = cell?.styleId
                       ? workbook.styles[cell.styleId] ?? DEFAULT_CELL_STYLE
                       : undefined;
-                    const display = formatCellDisplayValue(cell);
+                    const formatted = formatCellValueWithStyle(cell, workbook.styles, {
+                      date1904: workbook.date1904,
+                    });
+                    const display = formatted.text;
                     const isActiveCell =
                       selectedCell.row === rowIdx && selectedCell.col === colIdx;
                     const inlineStyle = buildCellStyleCss(style, zoom);
 
-                    // Auto right-align numbers when alignment isn't explicitly set
-                    if (!inlineStyle.textAlign && cell?.type === 'number' && !cell.formula) {
-                      inlineStyle.textAlign = 'right';
+                    // Auto alignment when alignment isn't explicitly set
+                    if (!inlineStyle.textAlign) {
+                      if (cell?.type === 'number') {
+                        inlineStyle.textAlign = 'right';
+                      } else if (cell?.type === 'boolean' || cell?.type === 'error') {
+                        inlineStyle.textAlign = 'center';
+                      }
                     }
+
+                    // Conditional number format color overrides font color (Excel behavior)
+                    if (formatted.color) {
+                      inlineStyle.color = formatted.color;
+                    }
+                    if (cell?.type === 'error') {
+                      inlineStyle.color = '#A4262C';
+                    }
+
+                    const tooltip = cell?.formula
+                      ? `${formatA1(rowIdx, colIdx)}: =${cell.formula}`
+                      : cell?.spilledFrom
+                        ? `${formatA1(rowIdx, colIdx)} (spilled from ${cell.spilledFrom})`
+                        : cell?.comment;
 
                     return (
                       <td
@@ -328,18 +360,14 @@ export function SheetWorkspace() {
                           showGridlines ? 'border-r border-b border-[#E1DFDD]' : ''
                         } ${
                           isActiveCell ? 'outline-2 -outline-offset-2 outline-[#217346]' : ''
-                        }`}
+                        } ${cell?.spilledFrom ? 'bg-[#F8FCFA]' : ''}`}
                         style={{
                           width: colW,
                           maxWidth: colSpan ? undefined : colW,
                           height: rowSpan ? undefined : rowH,
                           ...inlineStyle,
                         }}
-                        title={
-                          cell?.formula
-                            ? `${formatA1(rowIdx, colIdx)}: =${cell.formula}`
-                            : cell?.comment
-                        }
+                        title={tooltip}
                       >
                         {display}
                       </td>

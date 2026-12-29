@@ -91,6 +91,10 @@ export function SheetInspectorDock() {
                   <dt className="text-[#605E5C]">Named ranges</dt>
                   <dd className="tabular-nums">{workbook.namedRanges.length}</dd>
                 </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#605E5C]">Formulas</dt>
+                  <dd className="tabular-nums">{session?.formulaCount ?? 0}</dd>
+                </div>
                 {preservedCount > 0 && (
                   <div className="flex justify-between gap-2">
                     <dt className="text-[#605E5C]">Preserved parts</dt>
@@ -189,6 +193,25 @@ export function SheetInspectorDock() {
                 </label>
               </div>
             </div>
+
+            {session && session.circularRefs.length > 0 && (
+              <div className="rounded border border-[#A4262C]/40 bg-[#FDE7E9]/60 p-2.5">
+                <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-[#A4262C]">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  <span>Circular References ({session.circularRefs.length})</span>
+                </div>
+                <ul className="space-y-0.5 font-mono text-[10px] text-[#7A1C21]">
+                  {session.circularRefs.slice(0, 10).map((ref) => (
+                    <li key={ref}>• {ref}</li>
+                  ))}
+                  {session.circularRefs.length > 10 && (
+                    <li className="font-sans italic text-[#A4262C]">
+                      …and {session.circularRefs.length - 10} more.
+                    </li>
+                  )}
+                </ul>
+              </div>
+            )}
 
             {workbook.warnings.length > 0 && (
               <div className="rounded border border-[#D97706]/40 bg-[#FFFBEB] p-2.5">

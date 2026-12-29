@@ -12,6 +12,7 @@ import type {
   WorkbookSourceFormat,
 } from '../../types/sheets';
 import { parseCellKey } from './cellAddress';
+import { formatExcelNumber } from './numberFormat';
 
 export const DEFAULT_STYLE_ID = 's0';
 
@@ -33,6 +34,8 @@ export const EXCEL_ERROR_CODES = new Set<SCellErrorCode>([
   '#NUM!',
   '#REF!',
   '#VALUE!',
+  '#SPILL!',
+  '#CALC!',
 ]);
 
 let factoryWorkbookSeq = 1;
@@ -341,18 +344,20 @@ export function formatCellInput(cell: SCell | undefined): string {
   return String(cell.value);
 }
 
-/** Formats a cell's display value (Stage 2 raw formatting; full numFmt engine in MT3). */
-export function formatCellDisplayValue(cell: SCell | undefined): string {
+/** Formats a cell's display value using the Excel custom number/date/currency formatter. */
+export function formatCellDisplayValue(
+  cell: SCell | undefined,
+  style?: SCellStyle,
+  options?: { date1904?: boolean },
+): string {
   if (!cell) return '';
-  if (cell.type === 'boolean') return cell.value ? 'TRUE' : 'FALSE';
-  if (cell.type === 'error') return String(cell.value ?? '#VALUE!');
-  if (cell.value !== null && cell.value !== undefined) {
-    return String(cell.value);
-  }
-  if (cell.formula !== undefined) {
+  if (cell.value === null && cell.type === 'empty' && cell.formula !== undefined) {
     return `=${cell.formula}`;
   }
-  return '';
+  return formatExcelNumber(cell.value, cell.type, style?.numFmt, {
+    date1904: options?.date1904,
+    numFmtId: style?.numFmtId,
+  }).text;
 }
 
 /** Ensures a unique worksheet name inside a workbook (case-insensitive check). */

@@ -16,6 +16,7 @@ import {
   type CellPatch,
 } from '@/core/sheets/commandStack';
 import { readWorkbookBytes, writeWorkbookBytes } from '@/core/sheets/formats/io';
+import { evaluateWorkbook } from '@/core/sheets/formula/evaluator';
 import {
   createEmptyWorkbook,
   createEmptyWorksheet,
@@ -69,6 +70,18 @@ function clampZoom(zoom: number): number {
   return Math.max(0.25, Math.min(4, Math.round(zoom * 100) / 100));
 }
 
+function countWorkbookFormulas(workbook: SWorkbook): number {
+  let count = 0;
+  for (const ws of workbook.sheets) {
+    for (const cell of Object.values(ws.cells)) {
+      if (cell.formula !== undefined) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
 function applyStackMutation(
   sessions: OpenWorkbookSession[],
   workbookId: string,
@@ -80,15 +93,18 @@ function applyStackMutation(
     if (session.id !== workbookId) return session;
     const nextWorkbook = mutator(session.workbook, stack);
     if (nextWorkbook === session.workbook) return session;
-    const activeSheetId = nextWorkbook.sheets.some((ws) => ws.id === nextWorkbook.activeSheetId)
-      ? nextWorkbook.activeSheetId
-      : nextWorkbook.sheets[0]?.id ?? '';
+    const { workbook: evaluated, report } = evaluateWorkbook(nextWorkbook);
+    const activeSheetId = evaluated.sheets.some((ws) => ws.id === evaluated.activeSheetId)
+      ? evaluated.activeSheetId
+      : evaluated.sheets[0]?.id ?? '';
     return syncStackMeta(
       {
         ...session,
-        workbook: nextWorkbook,
+        workbook: evaluated,
         activeSheetId,
         hasUnsavedChanges: true,
+        circularRefs: report.circularCells,
+        formulaCount: countWorkbookFormulas(evaluated),
       },
       stack,
     );
@@ -123,6 +139,7 @@ export interface SheetStoreState {
   reorderWorksheet: (sheetId: string, toIndex: number) => void;
   setCellInput: (row: number, col: number, rawInput: string, sheetId?: string) => void;
   clearCellRange: (range: SRangeRef, sheetId?: string) => void;
+  recalculateWorkbook: () => void;
   undo: () => void;
   redo: () => void;
   setActiveRibbonTab: (tab: SheetRibbonTabId) => void;
@@ -168,6 +185,8 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         canRedo: false,
         undoLabel: null,
         redoLabel: null,
+        circularRefs: [],
+        formulaCount: 0,
       },
       stack,
     );
@@ -191,13 +210,17 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   openWorkbookBytes: async (bytes, fileName) => {
     const parsed = await readWorkbookBytes(bytes, fileName);
     const id = nextWorkbookId();
-    const workbook: SWorkbook = {
+    const rawWorkbook: SWorkbook = {
       ...parsed,
       id,
       activeSheetId: parsed.sheets.some((ws) => ws.id === parsed.activeSheetId)
         ? parsed.activeSheetId
         : parsed.sheets[0]?.id ?? '',
     };
+    const { workbook, report } = evaluateWorkbook(rawWorkbook, {
+      preserveCachedOnUnknownName: true,
+    });
+    const formulaCount = countWorkbookFormulas(workbook);
 
     const stack = new SheetCommandStack({ maxDepth: 100 });
     commandStacks.set(id, stack);
@@ -210,9 +233,13 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     const legacySuffix = workbook.metadata.legacyUpgradeRequired
       ? ' — Save upgrades non-destructively to .xlsx'
       : '';
+    const circularSuffix =
+      report.circularCells.length > 0
+        ? ` — Circular ref: ${report.circularCells.slice(0, 3).join(', ')}`
+        : '';
     const statusMessage =
       `Opened "${fileName}" (${fmtLabel}, ${sizeKb} KB, ${workbook.sheets.length} sheet` +
-      `${workbook.sheets.length === 1 ? '' : 's'})${macroSuffix}${legacySuffix}.`;
+      `${workbook.sheets.length === 1 ? '' : 's'})${macroSuffix}${legacySuffix}${circularSuffix}.`;
 
     const session = syncStackMeta(
       {
@@ -226,6 +253,8 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         canRedo: false,
         undoLabel: null,
         redoLabel: null,
+        circularRefs: report.circularCells,
+        formulaCount,
       },
       stack,
     );
@@ -461,6 +490,35 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         );
       }),
     );
+  },
+
+  recalculateWorkbook: () => {
+    const state = get();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!session) return;
+    const { workbook: evaluated, report } = evaluateWorkbook(session.workbook, {
+      preserveCachedOnUnknownName: false,
+    });
+    const formulaCount = countWorkbookFormulas(evaluated);
+    const circularSuffix =
+      report.circularCells.length > 0
+        ? ` — Circular ref: ${report.circularCells.slice(0, 3).join(', ')}`
+        : '';
+    set((curr) => ({
+      openWorkbooks: curr.openWorkbooks.map((s) =>
+        s.id === session.id
+          ? {
+              ...s,
+              workbook: evaluated,
+              circularRefs: report.circularCells,
+              formulaCount,
+            }
+          : s,
+      ),
+      statusMessage: `Recalculated ${report.evaluatedCount} formula${
+        report.evaluatedCount === 1 ? '' : 's'
+      }${report.errorCount > 0 ? ` (${report.errorCount} error${report.errorCount === 1 ? '' : 's'})` : ''}${circularSuffix}.`,
+    }));
   },
 
   undo: () => {
