@@ -414,6 +414,7 @@ export function App() {
         <TitleBar />
         <RibbonShell />
         <AutoSaveRecoveryBanner />
+        <DocumentTabs />
 
         <div className="flex flex-1 overflow-hidden">
           {!isSheetActive &&
@@ -438,7 +439,6 @@ export function App() {
             ))}
 
           <div className="flex flex-1 flex-col overflow-hidden">
-            <DocumentTabs />
             {!isSheetActive && <MasterEditorBanner />}
             <CanvasWorkspace />
             {!isSheetActive && <PageTabs />}
