@@ -273,24 +273,40 @@ export function expandRangeForMerges(
 /**
  * Snaps `active` to its merge origin and expands `range` (defaulting to the snapped
  * active cell) so no merged range is ever partially selected.
+ * Full-column and full-row selections are preserved without merge expansion so
+ * clicking a column/row header on a sheet with merged cells does not cascade
+ * across the entire sheet.
  */
 export function normalizeSelectionForMerges(
   active: SCellRef,
   range: SRangeRef | undefined,
   merges: readonly SMergedRange[],
   lookup?: MergeLookup,
+  dimensions?: { rowCount: number; colCount: number },
 ): { activeCell: SCellRef; selection: SRangeRef } {
   const resolvedLookup = lookup ?? buildMergeLookup(merges);
+  const baseRange = range ? normalizeRange(range) : undefined;
+  const isFullColOrRow =
+    dimensions !== undefined &&
+    baseRange !== undefined &&
+    ((baseRange.startRow === 0 && baseRange.endRow >= dimensions.rowCount - 1) ||
+      (baseRange.startCol === 0 && baseRange.endCol >= dimensions.colCount - 1));
+
+  if (isFullColOrRow && baseRange) {
+    return {
+      activeCell: { row: active.row, col: active.col },
+      selection: baseRange,
+    };
+  }
+
   const activeCell = resolveCellToMergeOrigin(active.row, active.col, resolvedLookup);
-  const baseRange = range
-    ? normalizeRange(range)
-    : {
-        startRow: activeCell.row,
-        startCol: activeCell.col,
-        endRow: activeCell.row,
-        endCol: activeCell.col,
-      };
-  const selection = expandRangeForMerges(baseRange, merges);
+  const resolvedBase = baseRange ?? {
+    startRow: activeCell.row,
+    startCol: activeCell.col,
+    endRow: activeCell.row,
+    endCol: activeCell.col,
+  };
+  const selection = expandRangeForMerges(resolvedBase, merges);
   return { activeCell, selection };
 }
 

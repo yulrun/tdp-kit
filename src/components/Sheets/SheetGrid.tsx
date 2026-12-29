@@ -2742,7 +2742,10 @@ export function SheetGrid({
   const renderColHeaderCell = (colIdx: number, leftPx: number) => {
     const w = colLayout.offsets[colIdx + 1] - colLayout.offsets[colIdx];
     if (w <= 0) return null;
-    const isHighlighted = colIdx >= normSelection.startCol && colIdx <= normSelection.endCol;
+    const isFullColSel = normSelection.startRow === 0 && normSelection.endRow >= rowCount - 1;
+    const isFullRowSel = normSelection.startCol === 0 && normSelection.endCol >= colCount - 1;
+    const isFullRowOnly = isFullRowSel && !isFullColSel;
+    const isHighlighted = !isFullRowOnly && colIdx >= normSelection.startCol && colIdx <= normSelection.endCol;
     return (
       <div
         key={`ch-${colIdx}`}
@@ -2803,7 +2806,10 @@ export function SheetGrid({
   const renderRowHeaderCell = (rowIdx: number, topPx: number) => {
     const h = rowLayout.offsets[rowIdx + 1] - rowLayout.offsets[rowIdx];
     if (h <= 0) return null;
-    const isHighlighted = rowIdx >= normSelection.startRow && rowIdx <= normSelection.endRow;
+    const isFullColSel = normSelection.startRow === 0 && normSelection.endRow >= rowCount - 1;
+    const isFullRowSel = normSelection.startCol === 0 && normSelection.endCol >= colCount - 1;
+    const isFullColOnly = isFullColSel && !isFullRowSel;
+    const isHighlighted = !isFullColOnly && rowIdx >= normSelection.startRow && rowIdx <= normSelection.endRow;
     return (
       <div
         key={`rh-${rowIdx}`}

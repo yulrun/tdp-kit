@@ -678,4 +678,45 @@ describe('merge-aware selection and navigation', () => {
       endCol: 3,
     });
   });
+
+  it('keeps full-column and full-row selections confined to the selected axis even with merged cells', () => {
+    const store = useSheetStore.getState();
+    store.newWorkbook('FullAxisMergeSelTest');
+    const state = useSheetStore.getState();
+    const session = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId)!;
+    const ws = session.workbook.sheets.find((s) => s.id === session.activeSheetId)!;
+    const dims = computeVirtualDimensions(ws);
+
+    // Create a horizontal title merge A1:F1 and a vertical merge D3:D6
+    store.setSelection({ row: 0, col: 0 }, { startRow: 0, startCol: 0, endRow: 0, endCol: 5 });
+    store.mergeSelection(false);
+    store.setSelection({ row: 2, col: 3 }, { startRow: 2, startCol: 3, endRow: 5, endCol: 3 });
+    store.mergeSelection(false);
+
+    // Selecting full column C (col 2) must NOT expand to A:F
+    store.setSelection(
+      { row: 0, col: 2 },
+      { startRow: 0, startCol: 2, endRow: dims.rowCount - 1, endCol: 2 },
+    );
+    expect(useSheetStore.getState().activeCell).toEqual({ row: 0, col: 2 });
+    expect(useSheetStore.getState().selection).toEqual({
+      startRow: 0,
+      startCol: 2,
+      endRow: dims.rowCount - 1,
+      endCol: 2,
+    });
+
+    // Selecting full row 4 (row 3) must NOT expand to rows 3..6
+    store.setSelection(
+      { row: 3, col: 0 },
+      { startRow: 3, startCol: 0, endRow: 3, endCol: dims.colCount - 1 },
+    );
+    expect(useSheetStore.getState().activeCell).toEqual({ row: 3, col: 0 });
+    expect(useSheetStore.getState().selection).toEqual({
+      startRow: 3,
+      startCol: 0,
+      endRow: 3,
+      endCol: dims.colCount - 1,
+    });
+  });
 });

@@ -51,6 +51,7 @@ import { evaluateWorkbook } from '@/core/sheets/formula/evaluator';
 import {
   computeAutoFitColWidthUnits,
   computeAutoFitRowHeightPt,
+  computeVirtualDimensions,
   expandRangeForMerges,
   normalizeSelectionForMerges,
 } from '@/core/sheets/gridGeometry';
@@ -160,7 +161,8 @@ function resolveSheetSelection(
   active: SCellRef,
   range?: SRangeRef,
 ): { activeCell: SCellRef; selection: SRangeRef } {
-  return normalizeSelectionForMerges(active, range, ws?.merges ?? []);
+  const dims = ws ? computeVirtualDimensions(ws) : undefined;
+  return normalizeSelectionForMerges(active, range, ws?.merges ?? [], undefined, dims);
 }
 
 function makeDuplicateSheetName(baseName: string, sheets: readonly SWorksheet[]): string {
