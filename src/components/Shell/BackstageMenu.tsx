@@ -118,24 +118,6 @@ const TEMPLATES: Array<{
     subtitle: 'Clean US Letter canvas with grid & rulers',
     category: 'General',
   },
-  {
-    id: 'flowchart',
-    title: 'Basic Flowchart',
-    subtitle: 'Start/End, Process, Decision & dynamic glue',
-    category: 'Process',
-  },
-  {
-    id: 'network',
-    title: 'Enterprise Network',
-    subtitle: 'Cloud WAN, Firewall, Router, DB & Rack nodes',
-    category: 'IT / Network',
-  },
-  {
-    id: 'floorplan',
-    title: 'Office Floor Plan',
-    subtitle: 'Scaled 1/4" = 1\' architectural layout',
-    category: 'Architecture',
-  },
 ];
 
 function triggerBlobDownload(data: BlobPart, fileName: string, mimeType: string): void {
@@ -713,70 +695,81 @@ export function BackstageMenu() {
         <div className="mx-auto w-full max-w-4xl px-10 py-8">
           {/* NEW */}
           {section === 'new' && (
-            <section>
-              <h1 className="text-[22px] font-light text-[#201F1E]">New Drawing</h1>
-              <p className="mt-1 text-[12px] text-[#605E5C]">
-                Select a Visio template to initialize a new ShapeSheet-backed diagram.
-              </p>
+            <div className="space-y-10">
+              <section>
+                <h1 className="text-[22px] font-light text-[#201F1E]">New Drawing</h1>
+                <p className="mt-1 text-[12px] text-[#605E5C]">
+                  Select a Visio template to initialize a new ShapeSheet-backed diagram.
+                </p>
 
-              <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-                {TEMPLATES.map((tpl) => (
+                <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+                  {TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        clearActiveFileHandle();
+                        newDocument(tpl.id);
+                      }}
+                      className="group flex flex-col overflow-hidden rounded border border-[#D2D0CE] bg-white text-left transition-all hover:border-[#2B579A] hover:shadow-md"
+                    >
+                      <div className="flex h-36 w-full items-center justify-center border-b border-[#EDEBE9] bg-[#FAF9F8] p-3 transition-colors group-hover:bg-[#E1ECFA]/35">
+                        <TemplatePreviewSvg template={tpl.id} />
+                      </div>
+                      <div className="p-3">
+                        <div className="text-[10px] font-medium uppercase tracking-wider text-[#2B579A]">
+                          {tpl.category}
+                        </div>
+                        <div className="mt-0.5 text-[13px] font-semibold text-[#201F1E]">
+                          {tpl.title}
+                        </div>
+                        <div className="mt-1 text-[11px] leading-snug text-[#605E5C]">
+                          {tpl.subtitle}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section>
+                <h1 className="text-[22px] font-light text-[#201F1E]">New Sheet Book</h1>
+                <p className="mt-1 text-[12px] text-[#605E5C]">
+                  Create a new multi-sheet spreadsheet workbook.
+                </p>
+
+                <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <button
-                    key={tpl.id}
                     type="button"
                     onClick={() => {
-                      clearActiveFileHandle();
-                      newDocument(tpl.id);
+                      createNewSpreadsheet();
+                      setShowBackstage(false);
                     }}
-                    className="group flex flex-col overflow-hidden rounded border border-[#D2D0CE] bg-white text-left transition-all hover:border-[#2B579A] hover:shadow-md"
+                    className="group flex flex-col overflow-hidden rounded border border-[#D2D0CE] bg-white text-left transition-all hover:border-[#217346] hover:shadow-md"
                   >
-                    <div className="flex h-36 w-full items-center justify-center border-b border-[#EDEBE9] bg-[#FAF9F8] p-3 transition-colors group-hover:bg-[#E1ECFA]/35">
-                      <TemplatePreviewSvg template={tpl.id} />
+                    <div className="flex h-36 w-full items-center justify-center border-b border-[#EDEBE9] bg-[#FAF9F8] p-3 transition-colors group-hover:bg-[#E7F2EB]/60">
+                      <div className="flex flex-col items-center gap-2 text-[#217346]">
+                        <FileSpreadsheet className="h-12 w-12" />
+                        <span className="font-mono text-[10px] font-semibold uppercase tracking-wide">
+                          .xlsx
+                        </span>
+                      </div>
                     </div>
                     <div className="p-3">
-                      <div className="text-[10px] font-medium uppercase tracking-wider text-[#2B579A]">
-                        {tpl.category}
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-[#217346]">
+                        Spreadsheet
                       </div>
                       <div className="mt-0.5 text-[13px] font-semibold text-[#201F1E]">
-                        {tpl.title}
+                        Blank Workbook
                       </div>
                       <div className="mt-1 text-[11px] leading-snug text-[#605E5C]">
-                        {tpl.subtitle}
+                        Multi-sheet spreadsheet workspace for Excel, Calc, and CSV files
                       </div>
                     </div>
                   </button>
-                ))}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    createNewSpreadsheet();
-                    setShowBackstage(false);
-                  }}
-                  className="group flex flex-col overflow-hidden rounded border border-[#D2D0CE] bg-white text-left transition-all hover:border-[#217346] hover:shadow-md"
-                >
-                  <div className="flex h-36 w-full items-center justify-center border-b border-[#EDEBE9] bg-[#FAF9F8] p-3 transition-colors group-hover:bg-[#E7F2EB]/60">
-                    <div className="flex flex-col items-center gap-2 text-[#217346]">
-                      <FileSpreadsheet className="h-12 w-12" />
-                      <span className="font-mono text-[10px] font-semibold uppercase tracking-wide">
-                        .xlsx
-                      </span>
-                    </div>
-                  </div>
-                  <div className="p-3">
-                    <div className="text-[10px] font-medium uppercase tracking-wider text-[#217346]">
-                      Spreadsheet
-                    </div>
-                    <div className="mt-0.5 text-[13px] font-semibold text-[#201F1E]">
-                      Blank Workbook (.xlsx)
-                    </div>
-                    <div className="mt-1 text-[11px] leading-snug text-[#605E5C]">
-                      Multi-sheet spreadsheet workspace for Excel, Calc, and CSV files
-                    </div>
-                  </div>
-                </button>
-              </div>
-            </section>
+                </div>
+              </section>
+            </div>
           )}
 
           {/* OPEN */}

@@ -191,7 +191,7 @@ export function StartScreen() {
           </p>
         </div>
 
-        {/* New Diagram, New Spreadsheet & Open File buttons */}
+        {/* New Drawing, New Spreadsheet & Open File buttons */}
         <div className="mt-5 grid grid-cols-3 gap-3">
           <button
             type="button"
@@ -202,7 +202,7 @@ export function StartScreen() {
             className="flex flex-col items-center justify-center gap-2 rounded border border-[#2B579A] bg-[#2B579A] px-3 py-5 text-white transition-colors hover:bg-[#1E447E] disabled:opacity-60"
           >
             <VisioFileIcon className="h-7 w-7" />
-            <span className="text-[13px] font-semibold">New Diagram</span>
+            <span className="text-[13px] font-semibold">New Drawing</span>
             <span className="text-[10px] text-white/80">11×17 Landscape</span>
           </button>
 
