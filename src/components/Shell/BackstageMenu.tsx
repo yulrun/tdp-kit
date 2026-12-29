@@ -31,7 +31,6 @@ import {
   exportPageToPngDataUrl,
   renderPageToSvgString,
 } from '@/core/formats/print/pdfExport';
-import { triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
 import { ImportGoogleSheetDialog } from '@/components/Sheets/ImportGoogleSheetDialog';
 import { exportWorkbookToPdf } from '@/core/sheets/formats/print/sheetPrint';
 import type { VsdxOutputFormat } from '@/core/formats/vsdx/writer';
@@ -161,6 +160,7 @@ function formatByteSize(bytes: number): string {
 export function BackstageMenu() {
   const showBackstage = useEditorStore((s) => s.showBackstage);
   const setShowBackstage = useEditorStore((s) => s.setShowBackstage);
+  const setDialogOpen = useEditorStore((s) => s.setDialogOpen);
   const doc = useEditorStore((s) => s.doc);
   const activePageId = useEditorStore((s) => s.activePageId);
   const legacyUpgradePrompt = useEditorStore((s) => s.legacyUpgradePrompt);
@@ -641,9 +641,7 @@ export function BackstageMenu() {
       useSheetStore.getState().setShowPrintPreview(true);
       return;
     }
-    setTimeout(() => {
-      triggerBrowserPrint();
-    }, 60);
+    setDialogOpen('printPreview', true);
   };
 
   const navItems: Array<{ id: BackstageSection; label: string; icon: React.ReactNode }> = [

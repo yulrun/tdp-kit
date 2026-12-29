@@ -9,7 +9,6 @@ import {
   Undo2,
 } from 'lucide-react';
 import { DownloadLatestButton } from '@/components/Shell/DownloadLatestButton';
-import { triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
 import { exportDocumentToPdf } from '@/core/formats/print/pdfExport';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
@@ -175,7 +174,13 @@ export function TitleBar() {
         label: 'Print Preview',
         keywords: 'print preview sheet paper',
         shortcut: 'Ctrl+P',
-        run: () => triggerBrowserPrint(),
+        run: () => {
+          if (isSheetActive) {
+            useSheetStore.getState().setShowPrintPreview(true);
+            return;
+          }
+          setDialogOpen('printPreview', true);
+        },
       },
       {
         id: 'layers',

@@ -49,6 +49,7 @@ export function SheetPrintPreviewDialog() {
   const [printScope, setPrintScope] = useState<'activeSheet' | 'selection'>('activeSheet');
   const [pageIdx, setPageIdx] = useState(0);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [customMarginsOpen, setCustomMarginsOpen] = useState(false);
 
   const printOptions: SheetPrintOptions = useMemo(
     () => ({
@@ -76,17 +77,38 @@ export function SheetPrintPreviewDialog() {
   }
 
   const ps = worksheet.printSetup;
-  const marginMode =
+  const isNoneMargins =
     ps?.marginLeft === 0 &&
     ps?.marginRight === 0 &&
     ps?.marginTop === 0 &&
-    ps?.marginBottom === 0
+    ps?.marginBottom === 0;
+  const isNarrowMargins =
+    ps?.marginLeft === 0.25 &&
+    ps?.marginRight === 0.25 &&
+    ps?.marginTop === 0.5 &&
+    ps?.marginBottom === 0.5;
+  const isWideMargins =
+    ps?.marginLeft === 1 &&
+    ps?.marginRight === 1 &&
+    ps?.marginTop === 1 &&
+    ps?.marginBottom === 1;
+  const isNormalMargins =
+    !ps ||
+    (ps.marginLeft === 0.7 &&
+      ps.marginRight === 0.7 &&
+      ps.marginTop === 0.75 &&
+      ps.marginBottom === 0.75);
+  const marginMode = customMarginsOpen
+    ? 'custom'
+    : isNoneMargins
       ? 'none'
-      : ps?.marginLeft === 0.25
+      : isNarrowMargins
         ? 'narrow'
-        : ps?.marginLeft === 1
+        : isWideMargins
           ? 'wide'
-          : 'normal';
+          : isNormalMargins
+            ? 'normal'
+            : 'custom';
 
   const scaleMode =
     ps?.fitToWidth === 1 && ps?.fitToHeight === 1
@@ -98,6 +120,11 @@ export function SheetPrintPreviewDialog() {
           : String(ps?.scale ?? 100);
 
   const handleMarginChange = (mode: string) => {
+    if (mode === 'custom') {
+      setCustomMarginsOpen(true);
+      return;
+    }
+    setCustomMarginsOpen(false);
     if (mode === 'none') {
       updatePrintSetup({ marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0 });
     } else if (mode === 'narrow') {
@@ -107,6 +134,17 @@ export function SheetPrintPreviewDialog() {
     } else {
       updatePrintSetup({ marginTop: 0.75, marginBottom: 0.75, marginLeft: 0.7, marginRight: 0.7 });
     }
+    setPageIdx(0);
+  };
+
+  const handleCustomMarginValue = (
+    key: 'marginTop' | 'marginBottom' | 'marginLeft' | 'marginRight',
+    raw: string,
+  ) => {
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return;
+    const clamped = Math.max(0, Math.min(5, num));
+    updatePrintSetup({ [key]: clamped });
     setPageIdx(0);
   };
 
@@ -275,7 +313,7 @@ export function SheetPrintPreviewDialog() {
               </div>
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="block text-[11px] font-semibold text-[#605E5C]">
                 Margins
               </label>
@@ -289,7 +327,33 @@ export function SheetPrintPreviewDialog() {
                 <option value="narrow">Narrow (0.25&quot; L/R, 0.5&quot; T/B)</option>
                 <option value="normal">Normal (0.7&quot; L/R, 0.75&quot; T/B)</option>
                 <option value="wide">Wide (1.0&quot; All Sides)</option>
+                <option value="custom">Custom Margins...</option>
               </select>
+              {marginMode === 'custom' && (
+                <div className="grid grid-cols-2 gap-2 rounded border border-[#E1DFDD] bg-white p-2">
+                  {(
+                    [
+                      ['marginTop', 'Top (in)', ps?.marginTop ?? 0.75],
+                      ['marginBottom', 'Bottom (in)', ps?.marginBottom ?? 0.75],
+                      ['marginLeft', 'Left (in)', ps?.marginLeft ?? 0.7],
+                      ['marginRight', 'Right (in)', ps?.marginRight ?? 0.7],
+                    ] as const
+                  ).map(([key, label, val]) => (
+                    <label key={key} className="block space-y-0.5 text-[10px] font-semibold text-[#605E5C]">
+                      <span>{label}</span>
+                      <input
+                        type="number"
+                        step={0.05}
+                        min={0}
+                        max={5}
+                        value={val}
+                        onChange={(e) => handleCustomMarginValue(key, e.target.value)}
+                        className="h-7 w-full rounded border border-[#C8C6C4] bg-white px-1.5 text-[11px] font-normal text-[#201F1E]"
+                      />
+                    </label>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1">

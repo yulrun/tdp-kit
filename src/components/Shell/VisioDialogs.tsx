@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Lock, Magnet, Ruler, X } from 'lucide-react';
+import { VisioPrintPreviewDialog } from '@/components/Shell/VisioPrintPreviewDialog';
 import {
   computePrintTiles,
   PAPER_SIZES,
@@ -59,6 +60,7 @@ export function VisioDialogs() {
   return (
     <>
       <PageSetupDialog />
+      <VisioPrintPreviewDialog />
       <ProtectionDialog />
       <VisualAidsDialog />
     </>

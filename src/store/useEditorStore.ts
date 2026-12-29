@@ -309,7 +309,7 @@ function createUpdateMetadataCommand(
   };
 }
 
-export type DialogId = 'layers' | 'pageSetup' | 'protection' | 'visualAids';
+export type DialogId = 'layers' | 'pageSetup' | 'protection' | 'visualAids' | 'printPreview';
 
 export interface EditingMasterState {
   stencilId: string;
@@ -1475,6 +1475,7 @@ export interface EditorState {
   showRibbon: boolean;
   showLayersDialog: boolean;
   showPageSetupDialog: boolean;
+  showPrintPreviewDialog: boolean;
   showProtectionDialog: boolean;
   showVisualAidsDialog: boolean;
 
@@ -1784,6 +1785,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     showRibbon: true,
     showLayersDialog: false,
     showPageSetupDialog: false,
+    showPrintPreviewDialog: false,
     showProtectionDialog: false,
     showVisualAidsDialog: false,
 
@@ -1889,6 +1891,9 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           break;
         case 'pageSetup':
           set({ showPageSetupDialog: open });
+          break;
+        case 'printPreview':
+          set({ showPrintPreviewDialog: open });
           break;
         case 'protection':
           set({ showProtectionDialog: open });
