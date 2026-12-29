@@ -403,6 +403,7 @@ export interface SheetStoreState {
   hideCols: (cols: number[], sheetId?: string) => void;
   unhideCols: (cols: number[], sheetId?: string) => void;
   updatePrintSetup: (patch: Partial<SPrintSetup>, sheetId?: string) => void;
+  updateAllPrintSetup: (patch: Partial<SPrintSetup>, sheetIds?: string[]) => void;
   replaceInSheet: (
     query: string,
     replacement: string,
@@ -2597,6 +2598,27 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
           return stack.execute(createSetPrintSetupCommand(targetSheetId, nextSetup), wb);
         },
         'Updated page setup.',
+      ),
+    );
+  },
+
+  updateAllPrintSetup: (patch, sheetIds) => {
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => {
+          const targets = sheetIds
+            ? wb.sheets.filter((s) => sheetIds.includes(s.id))
+            : wb.sheets.filter((s) => !s.hidden);
+          let nextWb = wb;
+          for (const ws of targets) {
+            const nextSetup: SPrintSetup = { ...(ws.printSetup ?? {}), ...patch };
+            nextWb = stack.execute(createSetPrintSetupCommand(ws.id, nextSetup), nextWb);
+          }
+          return nextWb;
+        },
+        'Updated page setup for all sheets.',
       ),
     );
   },

@@ -135,7 +135,8 @@ export function VisioPrintPreviewDialog() {
     return null;
   }
 
-  const cells = activePage.sheet.cells;
+  const cells = activeEntry.page.sheet.cells;
+  const targetPages = printScope === 'allPages' ? pagesToPreview : [activePage];
   const pageW = readNum(cells.PageWidth?.numericValue, cells.PageWidth?.value, 17);
   const pageH = readNum(cells.PageHeight?.numericValue, cells.PageHeight?.value, 11);
   const kindVal = Math.round(readNum(cells.PaperKind?.numericValue, cells.PaperKind?.value, 4));
@@ -190,12 +191,19 @@ export function VisioPrintPreviewDialog() {
   const handleOrientationChange = (next: 'portrait' | 'landscape') => {
     if (next === orientation) return;
     const nextKind = resolvePaperKindForSize(paperSize, next);
-    updatePageDocumentSetup(activePage.id, {
-      pageWidthIn: pageH,
-      pageHeightIn: pageW,
-      paperKind: nextKind,
-      orientation: next === 'landscape' ? 2 : 1,
-    });
+    for (const p of targetPages) {
+      const pCells = p.sheet.cells;
+      const pW = readNum(pCells.PageWidth?.numericValue, pCells.PageWidth?.value, pageW);
+      const pH = readNum(pCells.PageHeight?.numericValue, pCells.PageHeight?.value, pageH);
+      const nextW = next === 'landscape' ? Math.max(pW, pH) : Math.min(pW, pH);
+      const nextH = next === 'landscape' ? Math.min(pW, pH) : Math.max(pW, pH);
+      updatePageDocumentSetup(p.id, {
+        pageWidthIn: nextW,
+        pageHeightIn: nextH,
+        paperKind: nextKind,
+        orientation: next === 'landscape' ? 2 : 1,
+      });
+    }
     setPageIdx(0);
   };
 
@@ -204,20 +212,24 @@ export function VisioPrintPreviewDialog() {
     const nextW = orientation === 'landscape' ? Math.max(spec.widthIn, spec.heightIn) : Math.min(spec.widthIn, spec.heightIn);
     const nextH = orientation === 'landscape' ? Math.min(spec.widthIn, spec.heightIn) : Math.max(spec.widthIn, spec.heightIn);
     const nextKind = resolvePaperKindForSize(nextSize, orientation);
-    updatePageDocumentSetup(activePage.id, {
-      pageWidthIn: nextW,
-      pageHeightIn: nextH,
-      paperKind: nextKind,
-      orientation: orientation === 'landscape' ? 2 : 1,
-    });
+    for (const p of targetPages) {
+      updatePageDocumentSetup(p.id, {
+        pageWidthIn: nextW,
+        pageHeightIn: nextH,
+        paperKind: nextKind,
+        orientation: orientation === 'landscape' ? 2 : 1,
+      });
+    }
     setPageIdx(0);
   };
 
   const applyMargins = (top: number, bottom: number, left: number, right: number) => {
-    updatePageCell(activePage.id, 'PageTopMargin', String(top), `${top} in`);
-    updatePageCell(activePage.id, 'PageBottomMargin', String(bottom), `${bottom} in`);
-    updatePageCell(activePage.id, 'PageLeftMargin', String(left), `${left} in`);
-    updatePageCell(activePage.id, 'PageRightMargin', String(right), `${right} in`);
+    for (const p of targetPages) {
+      updatePageCell(p.id, 'PageTopMargin', String(top), `${top} in`);
+      updatePageCell(p.id, 'PageBottomMargin', String(bottom), `${bottom} in`);
+      updatePageCell(p.id, 'PageLeftMargin', String(left), `${left} in`);
+      updatePageCell(p.id, 'PageRightMargin', String(right), `${right} in`);
+    }
     setPageIdx(0);
   };
 
@@ -245,13 +257,17 @@ export function VisioPrintPreviewDialog() {
     const num = Number(raw);
     if (!Number.isFinite(num)) return;
     const clamped = Math.max(0, Math.min(5, num));
-    updatePageCell(activePage.id, cellName, String(clamped), `${clamped} in`);
+    for (const p of targetPages) {
+      updatePageCell(p.id, cellName, String(clamped), `${clamped} in`);
+    }
     setPageIdx(0);
   };
 
   const handleScaleChange = (mode: string) => {
     if (mode === '100') {
-      updatePageCell(activePage.id, 'PrintFitOnPages', '0', '0');
+      for (const p of targetPages) {
+        updatePageCell(p.id, 'PrintFitOnPages', '0', '0');
+      }
     } else {
       const [across, down] =
         mode === 'fit2x1'
@@ -261,9 +277,11 @@ export function VisioPrintPreviewDialog() {
             : mode === 'fit2x2'
               ? [2, 2]
               : [1, 1];
-      updatePageCell(activePage.id, 'PrintFitOnPages', '1', '1');
-      updatePageCell(activePage.id, 'PrintPagesAcross', String(across));
-      updatePageCell(activePage.id, 'PrintPagesDown', String(down));
+      for (const p of targetPages) {
+        updatePageCell(p.id, 'PrintFitOnPages', '1', '1');
+        updatePageCell(p.id, 'PrintPagesAcross', String(across));
+        updatePageCell(p.id, 'PrintPagesDown', String(down));
+      }
     }
     setPageIdx(0);
   };

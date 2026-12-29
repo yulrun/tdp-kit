@@ -34,6 +34,7 @@ export function SheetPrintPreviewDialog() {
   const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
   const selectionRange = useSheetStore((s) => s.selection);
   const updatePrintSetup = useSheetStore((s) => s.updatePrintSetup);
+  const updateAllPrintSetup = useSheetStore((s) => s.updateAllPrintSetup);
   const setStatusMessage = useSheetStore((s) => s.setStatusMessage);
 
   const session = useMemo(
@@ -96,7 +97,17 @@ export function SheetPrintPreviewDialog() {
     return null;
   }
 
-  const ps = worksheet.printSetup;
+  const ps = activeEntry?.ws.printSetup ?? worksheet.printSetup;
+  const applySetup = (patch: Partial<NonNullable<typeof ps>>) => {
+    if (printScope === 'allSheets') {
+      updateAllPrintSetup(
+        patch,
+        visibleSheets.map((s) => s.id),
+      );
+    } else {
+      updatePrintSetup(patch, worksheet.id);
+    }
+  };
   const isNoneMargins =
     ps?.marginLeft === 0 &&
     ps?.marginRight === 0 &&
@@ -148,13 +159,13 @@ export function SheetPrintPreviewDialog() {
     }
     setCustomMarginsOpen(false);
     if (mode === 'none') {
-      updatePrintSetup({ marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0 });
+      applySetup({ marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0 });
     } else if (mode === 'narrow') {
-      updatePrintSetup({ marginTop: 0.25, marginBottom: 0.25, marginLeft: 0.25, marginRight: 0.25 });
+      applySetup({ marginTop: 0.25, marginBottom: 0.25, marginLeft: 0.25, marginRight: 0.25 });
     } else if (mode === 'wide') {
-      updatePrintSetup({ marginTop: 1, marginBottom: 1, marginLeft: 1, marginRight: 1 });
+      applySetup({ marginTop: 1, marginBottom: 1, marginLeft: 1, marginRight: 1 });
     } else {
-      updatePrintSetup({ marginTop: 0.75, marginBottom: 0.75, marginLeft: 0.7, marginRight: 0.7 });
+      applySetup({ marginTop: 0.75, marginBottom: 0.75, marginLeft: 0.7, marginRight: 0.7 });
     }
     setPageIdx(0);
   };
@@ -166,19 +177,19 @@ export function SheetPrintPreviewDialog() {
     const num = Number(raw);
     if (!Number.isFinite(num)) return;
     const clamped = Math.max(0, Math.min(5, num));
-    updatePrintSetup({ [key]: clamped });
+    applySetup({ [key]: clamped });
     setPageIdx(0);
   };
 
   const handleScaleChange = (mode: string) => {
     if (mode === 'fit1') {
-      updatePrintSetup({ fitToWidth: 1, fitToHeight: 1 });
+      applySetup({ fitToWidth: 1, fitToHeight: 1 });
     } else if (mode === 'fitCols') {
-      updatePrintSetup({ fitToWidth: 1, fitToHeight: undefined });
+      applySetup({ fitToWidth: 1, fitToHeight: undefined });
     } else if (mode === 'fitRows') {
-      updatePrintSetup({ fitToWidth: undefined, fitToHeight: 1 });
+      applySetup({ fitToWidth: undefined, fitToHeight: 1 });
     } else {
-      updatePrintSetup({
+      applySetup({
         scale: Number(mode) || 100,
         fitToWidth: undefined,
         fitToHeight: undefined,
@@ -312,7 +323,7 @@ export function SheetPrintPreviewDialog() {
                   aria-label="Orientation"
                   value={ps?.orientation ?? 'portrait'}
                   onChange={(e) => {
-                    updatePrintSetup({
+                    applySetup({
                       orientation: e.target.value as 'portrait' | 'landscape',
                     });
                     setPageIdx(0);
@@ -331,7 +342,7 @@ export function SheetPrintPreviewDialog() {
                   aria-label="Paper size"
                   value={ps?.paperSize ?? 1}
                   onChange={(e) => {
-                    updatePrintSetup({ paperSize: Number(e.target.value) });
+                    applySetup({ paperSize: Number(e.target.value) as 1 | 3 | 5 | 8 | 9 });
                     setPageIdx(0);
                   }}
                   className="h-8 w-full rounded border border-[#C8C6C4] bg-white px-2 text-[12px]"
@@ -414,7 +425,7 @@ export function SheetPrintPreviewDialog() {
                   type="checkbox"
                   checked={ps?.horizontalCentered ?? true}
                   onChange={(e) =>
-                    updatePrintSetup({ horizontalCentered: e.target.checked })
+                    applySetup({ horizontalCentered: e.target.checked })
                   }
                 />
                 <span>Horizontally</span>
@@ -424,7 +435,7 @@ export function SheetPrintPreviewDialog() {
                   type="checkbox"
                   checked={ps?.verticalCentered ?? true}
                   onChange={(e) =>
-                    updatePrintSetup({ verticalCentered: e.target.checked })
+                    applySetup({ verticalCentered: e.target.checked })
                   }
                 />
                 <span>Vertically</span>
@@ -437,7 +448,7 @@ export function SheetPrintPreviewDialog() {
                 <input
                   type="checkbox"
                   checked={Boolean(ps?.gridLines ?? false)}
-                  onChange={(e) => updatePrintSetup({ gridLines: e.target.checked })}
+                  onChange={(e) => applySetup({ gridLines: e.target.checked })}
                 />
                 <span>Print Gridlines</span>
               </label>
@@ -445,7 +456,7 @@ export function SheetPrintPreviewDialog() {
                 <input
                   type="checkbox"
                   checked={Boolean(ps?.headings)}
-                  onChange={(e) => updatePrintSetup({ headings: e.target.checked })}
+                  onChange={(e) => applySetup({ headings: e.target.checked })}
                 />
                 <span>Print Row &amp; Column Headings</span>
               </label>
