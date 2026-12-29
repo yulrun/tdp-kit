@@ -699,6 +699,7 @@ export async function writeXlsxBytes(
       normExistingDrawPath &&
       pkg.hasPart(normExistingDrawPath) &&
       !usedDrawingParts.has(normExistingDrawPath) &&
+      !ws.drawingsDirty &&
       !(ws.drawings && ws.drawings.length === 0)
     ) {
       // Case A: preserve untouched drawing part directly
@@ -716,14 +717,15 @@ export async function writeXlsxBytes(
         nextSheetRels.push({ id: drawingRelId, type: REL_DRAWING, target: expectedTarget });
       }
     } else if (ws.drawings && ws.drawings.length > 0) {
-      // Case B: duplicated sheet whose drawing part was already claimed, or newly created drawings
+      // Case B: duplicated sheet whose drawing part was already claimed, or modified/newly created drawings
       nextSheetRels = nextSheetRels.filter((r) => !isDrawingRel(r));
       const newDrawingPath = allocDrawingPartPath();
       usedDrawingParts.add(newDrawingPath);
 
-      const rawExisting = normExistingDrawPath && pkg.hasPart(normExistingDrawPath)
-        ? pkg.getBinary(normExistingDrawPath)
-        : null;
+      const rawExisting =
+        !ws.drawingsDirty && normExistingDrawPath && pkg.hasPart(normExistingDrawPath)
+          ? pkg.getBinary(normExistingDrawPath)
+          : null;
       if (rawExisting) {
         pkg.setBinary(newDrawingPath, rawExisting, CT_DRAWING);
       } else {

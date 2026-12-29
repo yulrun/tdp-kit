@@ -13,6 +13,7 @@ export const AUTOSAVE_UPDATED_EVENT = 'openvisio:autosave-updated';
 
 export interface AutoSaveSnapshotRecord {
   id: string;
+  kind?: 'visio' | 'sheet';
   fileName: string;
   title: string;
   savedAt: string; // ISO string
@@ -23,6 +24,7 @@ export interface AutoSaveSnapshotRecord {
 
 interface StoredAutoSaveSnapshotRecord {
   id: string;
+  kind?: 'visio' | 'sheet';
   fileName: string;
   title: string;
   savedAt: string;
@@ -91,6 +93,7 @@ function toRecord(raw: StoredAutoSaveSnapshotRecord): AutoSaveSnapshotRecord {
   const bytes = normalizeBytes(raw.bytes);
   return {
     id: raw.id,
+    kind: raw.kind ?? 'visio',
     fileName: raw.fileName,
     title: raw.title,
     savedAt: raw.savedAt,
@@ -121,6 +124,7 @@ export async function saveAutoSaveSnapshot(
   const buffer = copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength);
   const record: StoredAutoSaveSnapshotRecord = {
     id,
+    kind: input.kind ?? 'visio',
     fileName: input.fileName,
     title: input.title,
     savedAt: input.savedAt,

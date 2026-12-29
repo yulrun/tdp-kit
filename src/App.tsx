@@ -56,23 +56,48 @@ export function App() {
     const timer = window.setInterval(() => {
       if (inFlight) return;
       const state = useEditorStore.getState();
-      if (!state.hasOpenDocument || !state.hasUnsavedChanges) return;
+      const sheetState = useSheetStore.getState();
+      const dirtySheets = sheetState.openWorkbooks.filter((w) => w.hasUnsavedChanges);
+      const hasDirtyVisio = state.hasOpenDocument && state.hasUnsavedChanges;
+      if (!hasDirtyVisio && dirtySheets.length === 0) return;
       inFlight = true;
       void (async () => {
         try {
-          const bytes = await state.saveDocumentBytes('vsdx');
-          const snapshot = await saveAutoSaveSnapshot({
-            fileName: state.doc.metadata.fileName,
-            title: state.doc.metadata.title,
-            savedAt: new Date().toISOString(),
-            pageCount: state.doc.pages.length,
-            bytes,
-          });
-          if (snapshot) {
-            state.markDocumentSaved(true);
-            state.setStatusMessage(
-              `Auto-saved recovery snapshot for "${state.doc.metadata.fileName}".`,
-            );
+          if (hasDirtyVisio) {
+            const bytes = await state.saveDocumentBytes('vsdx');
+            const snapshot = await saveAutoSaveSnapshot({
+              fileName: state.doc.metadata.fileName,
+              title: state.doc.metadata.title,
+              savedAt: new Date().toISOString(),
+              pageCount: state.doc.pages.length,
+              kind: 'visio',
+              bytes,
+            });
+            if (snapshot) {
+              state.markDocumentSaved(true);
+              state.setStatusMessage(
+                `Auto-saved recovery snapshot for "${state.doc.metadata.fileName}".`,
+              );
+            }
+          }
+          for (const wbSession of dirtySheets) {
+            const bytes = await sheetState.saveWorkbookBytes('xlsx', wbSession.id);
+            const fileName = wbSession.workbook.metadata.fileName || 'Book1.xlsx';
+            const snapshot = await saveAutoSaveSnapshot({
+              fileName,
+              title: wbSession.workbook.metadata.title || fileName,
+              savedAt: new Date().toISOString(),
+              pageCount: wbSession.workbook.sheets.length,
+              kind: 'sheet',
+              bytes,
+            });
+            if (snapshot) {
+              sheetState.markWorkbookSaved(undefined, undefined, {
+                isAutoSave: true,
+                workbookId: wbSession.id,
+              });
+              state.setStatusMessage(`Auto-saved recovery snapshot for "${fileName}".`);
+            }
           }
         } catch (err) {
           state.setStatusMessage(

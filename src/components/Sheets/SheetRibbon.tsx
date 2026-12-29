@@ -21,10 +21,12 @@ import {
   ClipboardPaste,
   Columns3,
   Copy,
+  Download,
   Eraser,
   FilePlus2,
   Filter,
   FilterX,
+  Globe,
   Grid3x3,
   Highlighter,
   IndentDecrease,
@@ -38,9 +40,11 @@ import {
   Paintbrush,
   PaintBucket,
   PanelRight,
+  PenLine,
   Percent,
   Pin,
   Plus,
+  Printer,
   RefreshCw,
   Rows3,
   Scissors,
@@ -66,12 +70,15 @@ import {
   NUMBER_FORMAT_PRESETS,
   resolveFreezePanesTarget,
 } from '@/core/sheets/styleUtils';
+import { exportWorkbookToPdf } from '@/core/sheets/formats/print/sheetPrint';
+import { triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { SheetRibbonTabId } from '@/types/sheets';
 import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
 import { BorderPickerPanel } from './BorderPickerPanel';
+import { ImportGoogleSheetDialog } from './ImportGoogleSheetDialog';
 import {
   SheetDefineNameDialog,
   SheetHyperlinkDialog,
@@ -363,6 +370,9 @@ export function SheetRibbon() {
   const setCellComment = useSheetStore((s) => s.setCellComment);
   const setCellHyperlink = useSheetStore((s) => s.setCellHyperlink);
   const updatePrintSetup = useSheetStore((s) => s.updatePrintSetup);
+  const drawingToolMode = useSheetStore((s) => s.drawingToolMode);
+  const setDrawingToolMode = useSheetStore((s) => s.setDrawingToolMode);
+  const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
   const activeMode = useWorkspaceStore((s) => s.activeMode);
   const layoutMode = useWorkspaceStore((s) => s.layoutMode);
@@ -374,6 +384,7 @@ export function SheetRibbon() {
   const [noteDialogOpen, setNoteDialogOpen] = useState(false);
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const [nameDialogOpen, setNameDialogOpen] = useState(false);
+  const [googleDialogOpen, setGoogleDialogOpen] = useState(false);
 
   const anchorRefs = useRef<Record<string, HTMLElement | null>>({});
 
@@ -1261,6 +1272,17 @@ export function SheetRibbon() {
                   onClick={() => setNoteDialogOpen(true)}
                 />
               </RibbonGroup>
+              <RibbonGroup label="Shapes">
+                <RibbonLargeButton
+                  icon={<PenLine className="h-5 w-5 text-[#217346]" />}
+                  label="Draw Line"
+                  active={drawingToolMode === 'drawLine'}
+                  title="Draw a line on the worksheet (Esc to exit)"
+                  onClick={() =>
+                    setDrawingToolMode(drawingToolMode === 'drawLine' ? 'select' : 'drawLine')
+                  }
+                />
+              </RibbonGroup>
             </>
           )}
 
@@ -1400,6 +1422,43 @@ export function SheetRibbon() {
                   />
                 </div>
               </RibbonGroup>
+              <RibbonGroup label="Print & Export">
+                <RibbonLargeButton
+                  icon={<Printer className="h-5 w-5 text-[#217346]" />}
+                  label="Print"
+                  title="Print active worksheet using Page Setup"
+                  onClick={() => triggerBrowserPrint()}
+                />
+                <RibbonLargeButton
+                  icon={<Download className="h-5 w-5 text-[#217346]" />}
+                  label="Export PDF"
+                  title="Export active workbook to vector PDF"
+                  onClick={() => {
+                    const wb = activeSession?.workbook;
+                    if (!wb) return;
+                    void (async () => {
+                      try {
+                        const pdfBytes = await exportWorkbookToPdf(wb);
+                        const copy = new Uint8Array(pdfBytes);
+                        const blob = new Blob([copy], { type: 'application/pdf' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `${(wb.metadata.fileName || 'Book1').replace(/\.[^.]+$/, '')}.pdf`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(url);
+                        setStatusMessage('Exported workbook PDF.');
+                      } catch (err) {
+                        setStatusMessage(
+                          `PDF export failed: ${err instanceof Error ? err.message : String(err)}`,
+                        );
+                      }
+                    })();
+                  }}
+                />
+              </RibbonGroup>
             </>
           )}
 
@@ -1517,6 +1576,14 @@ export function SheetRibbon() {
                     for (let c = selection.startCol; c <= selection.endCol; c += 1) cols.push(c);
                     autoFitColumns(cols);
                   }}
+                />
+              </RibbonGroup>
+              <RibbonGroup label="Get Data">
+                <RibbonLargeButton
+                  icon={<Globe className="h-5 w-5 text-[#217346]" />}
+                  label="Google Sheet"
+                  title="Import a publicly shared Google Sheet by URL"
+                  onClick={() => setGoogleDialogOpen(true)}
                 />
               </RibbonGroup>
             </>
@@ -1738,6 +1805,10 @@ export function SheetRibbon() {
       <SheetDefineNameDialog
         open={nameDialogOpen}
         onClose={() => setNameDialogOpen(false)}
+      />
+      <ImportGoogleSheetDialog
+        open={googleDialogOpen}
+        onClose={() => setGoogleDialogOpen(false)}
       />
     </div>
   );

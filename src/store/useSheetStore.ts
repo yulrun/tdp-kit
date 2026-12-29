@@ -30,6 +30,7 @@ import {
   createSetCellCommand,
   createSetCellsBatchCommand,
   createSetConditionalFormatsCommand,
+  createSetDrawingsCommand,
   createSetFreezePanesCommand,
   createSetMergesCommand,
   createSetNamedRangesCommand,
@@ -93,6 +94,7 @@ import type {
   SCellStyle,
   SColMeta,
   SConditionalFormatRule,
+  SDrawingShape,
   SheetRibbonTabId,
   SNamedRange,
   SpreadsheetFormat,
@@ -279,14 +281,32 @@ export interface SheetStoreState {
   borderColor: string;
   borderLineStyle: SBorderLineStyle;
   borderWeight: SBorderWeight;
+  pendingCloseWorkbookId: string | null;
+  drawingToolMode: 'select' | 'drawLine';
+  selectedDrawingId: string | null;
 
   newWorkbook: (fileName?: string) => string;
   openWorkbookBytes: (bytes: Uint8Array, fileName: string) => Promise<string>;
   saveWorkbookBytes: (format?: SpreadsheetFormat, workbookId?: string) => Promise<Uint8Array>;
-  markWorkbookSaved: (fileName?: string, format?: SpreadsheetFormat) => void;
+  markWorkbookSaved: (
+    fileName?: string,
+    format?: SpreadsheetFormat,
+    options?: { isAutoSave?: boolean; workbookId?: string },
+  ) => void;
   switchWorkbook: (id: string) => void;
   closeWorkbook: (id: string) => void;
   requestCloseWorkbook: (id: string) => void;
+  cancelCloseWorkbook: () => void;
+  setDrawingToolMode: (mode: 'select' | 'drawLine') => void;
+  selectDrawing: (shapeId: string | null) => void;
+  addDrawingShape: (shape: SDrawingShape, label?: string, sheetId?: string) => void;
+  updateDrawingShape: (
+    shapeId: string,
+    updater: (shape: SDrawingShape) => SDrawingShape,
+    label?: string,
+    sheetId?: string,
+  ) => void;
+  deleteDrawingShape: (shapeId: string, sheetId?: string) => void;
   setActiveSheet: (sheetId: string) => void;
   addWorksheet: (name?: string) => string;
   duplicateWorksheet: (sheetId: string) => string;
@@ -416,6 +436,9 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   borderColor: '#000000',
   borderLineStyle: 'solid',
   borderWeight: 'thin',
+  pendingCloseWorkbookId: null,
+  drawingToolMode: 'select',
+  selectedDrawingId: null,
 
   newWorkbook: (fileName) => {
     const resolvedName = fileName?.trim() || `Book${newBookCounter++}.xlsx`;
@@ -547,15 +570,18 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     return writeWorkbookBytes(session.workbook, format);
   },
 
-  markWorkbookSaved: (fileName, format) => {
+  markWorkbookSaved: (fileName, format, options) => {
+    const targetId = options?.workbookId ?? get().activeWorkbookId;
+    const isAutoSave = options?.isAutoSave ?? false;
     set((state) => ({
       openWorkbooks: state.openWorkbooks.map((session) => {
-        if (session.id !== state.activeWorkbookId) return session;
+        if (session.id !== targetId) return session;
         const nextFileName = fileName?.trim() || session.workbook.metadata.fileName;
         const nextFormat = format ?? session.workbook.metadata.sourceFormat;
         return {
           ...session,
           hasUnsavedChanges: false,
+          lastAutoSavedAt: isAutoSave ? new Date().toISOString() : session.lastAutoSavedAt,
           workbook: {
             ...session.workbook,
             metadata: {
@@ -597,6 +623,8 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       activeWorkbookId: target.id,
       hasOpenWorkbook: true,
       zoom: target.zoom,
+      drawingToolMode: 'select',
+      selectedDrawingId: null,
       showGridlines: activeSheet ? activeSheet.showGridlines : state.showGridlines,
       showHeadings: activeSheet ? activeSheet.showHeadings : state.showHeadings,
       ...resolveSheetSelection(activeSheet, DEFAULT_CELL_REF),
@@ -613,6 +641,8 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       const remaining = state.openWorkbooks.filter((s) => s.id !== id);
       const nextClipboard =
         state.clipboard?.sourceWorkbookId === id ? null : state.clipboard;
+      const nextPendingCloseId =
+        state.pendingCloseWorkbookId === id ? null : state.pendingCloseWorkbookId;
 
       if (remaining.length === 0) {
         return {
@@ -624,6 +654,9 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
           activeCell: DEFAULT_CELL_REF,
           selection: DEFAULT_SELECTION,
           clipboard: nextClipboard,
+          pendingCloseWorkbookId: nextPendingCloseId,
+          drawingToolMode: 'select',
+          selectedDrawingId: null,
         };
       }
 
@@ -631,6 +664,7 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         return {
           openWorkbooks: remaining,
           clipboard: nextClipboard,
+          pendingCloseWorkbookId: nextPendingCloseId,
         };
       }
 
@@ -645,13 +679,93 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
         zoom: next.zoom,
         ...resolveSheetSelection(nextSheet, DEFAULT_CELL_REF),
         clipboard: nextClipboard,
+        pendingCloseWorkbookId: nextPendingCloseId,
+        drawingToolMode: 'select',
+        selectedDrawingId: null,
       };
     });
   },
 
   requestCloseWorkbook: (id) => {
-    // Stage 6 adds Save-Before-Close prompts for dirty workbooks.
-    get().closeWorkbook(id);
+    const session = get().openWorkbooks.find((s) => s.id === id);
+    if (!session) return;
+    if (!session.hasUnsavedChanges) {
+      get().closeWorkbook(id);
+      return;
+    }
+    set({ pendingCloseWorkbookId: id });
+  },
+
+  cancelCloseWorkbook: () => {
+    set({ pendingCloseWorkbookId: null });
+  },
+
+  setDrawingToolMode: (mode) => {
+    set({
+      drawingToolMode: mode,
+      ...(mode === 'drawLine' ? { selectedDrawingId: null } : {}),
+    });
+  },
+
+  selectDrawing: (shapeId) => {
+    set({ selectedDrawingId: shapeId });
+  },
+
+  addDrawingShape: (shape, label = 'Insert Line', sheetId) => {
+    const state = get();
+    const active = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!active) return;
+    const targetSheetId = sheetId ?? active.activeSheetId;
+    const ws = active.workbook.sheets.find((s) => s.id === targetSheetId);
+    if (!ws) return;
+    const nextDrawings = [...(ws.drawings ?? []), shape];
+    set((curr) => ({
+      ...applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => stack.execute(createSetDrawingsCommand(targetSheetId, nextDrawings, label), wb),
+        `${label} added.`,
+      ),
+      drawingToolMode: 'select',
+      selectedDrawingId: shape.id,
+    }));
+  },
+
+  updateDrawingShape: (shapeId, updater, label = 'Modify Line', sheetId) => {
+    const state = get();
+    const active = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!active) return;
+    const targetSheetId = sheetId ?? active.activeSheetId;
+    const ws = active.workbook.sheets.find((s) => s.id === targetSheetId);
+    if (!ws || !ws.drawings) return;
+    const nextDrawings = ws.drawings.map((s) => (s.id === shapeId ? updater(s) : s));
+    set((curr) =>
+      applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) => stack.execute(createSetDrawingsCommand(targetSheetId, nextDrawings, label), wb),
+      ),
+    );
+  },
+
+  deleteDrawingShape: (shapeId, sheetId) => {
+    const state = get();
+    const active = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
+    if (!active) return;
+    const targetSheetId = sheetId ?? active.activeSheetId;
+    const ws = active.workbook.sheets.find((s) => s.id === targetSheetId);
+    if (!ws || !ws.drawings) return;
+    const nextDrawings = ws.drawings.filter((s) => s.id !== shapeId);
+    set((curr) => ({
+      ...applyStackMutation(
+        curr.openWorkbooks,
+        curr.activeWorkbookId,
+        (wb, stack) =>
+          stack.execute(createSetDrawingsCommand(targetSheetId, nextDrawings, 'Delete Line'), wb),
+        'Line deleted.',
+      ),
+      selectedDrawingId: curr.selectedDrawingId === shapeId ? null : curr.selectedDrawingId,
+    }));
   },
 
   setActiveSheet: (sheetId) => {
@@ -661,6 +775,8 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       if (!active || !targetSheet) return state;
       return {
         ...resolveSheetSelection(targetSheet, DEFAULT_CELL_REF),
+        drawingToolMode: 'select',
+        selectedDrawingId: null,
         openWorkbooks: state.openWorkbooks.map((s) => {
           if (s.id !== state.activeWorkbookId) return s;
           return {
@@ -2547,6 +2663,9 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       activeCell: DEFAULT_CELL_REF,
       selection: DEFAULT_SELECTION,
       clipboard: null,
+      pendingCloseWorkbookId: null,
+      drawingToolMode: 'select',
+      selectedDrawingId: null,
     });
   },
 }));

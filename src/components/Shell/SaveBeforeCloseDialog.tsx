@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Database, Download, FolderOpen, X } from 'lucide-react';
 import { useEditorStore } from '@/store/useEditorStore';
+import { useSheetStore } from '@/store/useSheetStore';
 import {
   deleteAutoSaveSnapshot,
   getAutoSaveSnapshotKey,
@@ -9,10 +10,17 @@ import {
 import { saveBytesWithPicker, triggerFallbackDownload } from '@/utils/fileSystemAccess';
 
 const VSDX_MIME = 'application/vnd.ms-visio.drawing.main+xml';
+const XLSX_MIME =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 function toVsdxFileName(fileName: string): string {
   const base = fileName.replace(/\.(vsdx|vssx|vstx|vsdm|vssm|vstm|vsd|vss|vst)$/i, '').trim();
   return `${base || 'Drawing1'}.vsdx`;
+}
+
+function toXlsxFileName(fileName: string): string {
+  const base = fileName.replace(/\.(xlsx|xlsm|xls|ods|csv|tsv)$/i, '').trim();
+  return `${base || 'Book1'}.xlsx`;
 }
 
 export function SaveBeforeCloseDialog() {
@@ -26,47 +34,83 @@ export function SaveBeforeCloseDialog() {
   const updateDocumentMetadata = useEditorStore((s) => s.updateDocumentMetadata);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
+  const pendingCloseWorkbookId = useSheetStore((s) => s.pendingCloseWorkbookId);
+  const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
+  const cancelCloseWorkbook = useSheetStore((s) => s.cancelCloseWorkbook);
+  const closeWorkbook = useSheetStore((s) => s.closeWorkbook);
+  const saveWorkbookBytes = useSheetStore((s) => s.saveWorkbookBytes);
+
   const [busyAction, setBusyAction] = useState<'picker' | 'download' | 'snapshot' | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const isSheetTarget = !pendingCloseDocumentId && Boolean(pendingCloseWorkbookId);
+  const targetId = pendingCloseDocumentId ?? pendingCloseWorkbookId;
 
   useEffect(() => {
     setBusyAction(null);
     setErrorMessage(null);
-  }, [pendingCloseDocumentId]);
+  }, [targetId]);
 
   useEffect(() => {
-    if (!pendingCloseDocumentId) return;
+    if (!targetId) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && busyAction === null) {
         e.preventDefault();
-        cancelCloseDocument();
+        if (pendingCloseDocumentId) cancelCloseDocument();
+        else cancelCloseWorkbook();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingCloseDocumentId, busyAction, cancelCloseDocument]);
+  }, [targetId, pendingCloseDocumentId, busyAction, cancelCloseDocument, cancelCloseWorkbook]);
 
-  if (!pendingCloseDocumentId) return null;
+  if (!targetId) return null;
 
-  const session = openDocuments.find((s) => s.id === pendingCloseDocumentId);
-  if (!session) return null;
+  const docSession = pendingCloseDocumentId
+    ? openDocuments.find((s) => s.id === pendingCloseDocumentId)
+    : undefined;
+  const wbSession = isSheetTarget
+    ? openWorkbooks.find((s) => s.id === pendingCloseWorkbookId)
+    : undefined;
 
-  const targetDoc = pendingCloseDocumentId === activeDocumentId ? activeDoc : session.doc;
-  const fileName = targetDoc.metadata.fileName || 'Drawing1.vsdx';
-  const outName = toVsdxFileName(fileName);
+  if (!docSession && !wbSession) return null;
+
+  const targetDoc = docSession
+    ? pendingCloseDocumentId === activeDocumentId
+      ? activeDoc
+      : docSession.doc
+    : null;
+  const targetWb = wbSession?.workbook ?? null;
+
+  const fileName = targetDoc
+    ? targetDoc.metadata.fileName || 'Drawing1.vsdx'
+    : targetWb?.metadata.fileName || 'Book1.xlsx';
+  const outName = targetDoc ? toVsdxFileName(fileName) : toXlsxFileName(fileName);
+
+  const handleCancel = () => {
+    if (pendingCloseDocumentId) cancelCloseDocument();
+    else cancelCloseWorkbook();
+  };
+
+  const handleCloseWithoutSave = () => {
+    if (pendingCloseDocumentId) closeDocument(pendingCloseDocumentId);
+    else if (pendingCloseWorkbookId) closeWorkbook(pendingCloseWorkbookId);
+  };
 
   const handleSaveToFolder = async () => {
     setBusyAction('picker');
     setErrorMessage(null);
     try {
-      const bytes = await saveDocumentBytesForId(pendingCloseDocumentId, 'vsdx');
-      const result = await saveBytesWithPicker(bytes, outName, 'vsdx');
+      const bytes = targetDoc
+        ? await saveDocumentBytesForId(pendingCloseDocumentId!, 'vsdx')
+        : await saveWorkbookBytes('xlsx', pendingCloseWorkbookId!);
+      const result = await saveBytesWithPicker(bytes, outName, targetDoc ? 'vsdx' : 'xlsx');
       if (!result.saved) {
         setStatusMessage('Save cancelled.');
         setBusyAction(null);
         return;
       }
-      if (pendingCloseDocumentId === activeDocumentId && result.fileName !== fileName) {
+      if (targetDoc && pendingCloseDocumentId === activeDocumentId && result.fileName !== fileName) {
         updateDocumentMetadata({ fileName: result.fileName });
       }
       const prevKey = getAutoSaveSnapshotKey(fileName);
@@ -76,7 +120,7 @@ export function SaveBeforeCloseDialog() {
         await deleteAutoSaveSnapshot(nextKey);
       }
       setStatusMessage(`Saved "${result.fileName}".`);
-      closeDocument(pendingCloseDocumentId);
+      handleCloseWithoutSave();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
       setBusyAction(null);
@@ -87,10 +131,12 @@ export function SaveBeforeCloseDialog() {
     setBusyAction('download');
     setErrorMessage(null);
     try {
-      const bytes = await saveDocumentBytesForId(pendingCloseDocumentId, 'vsdx');
-      triggerFallbackDownload(bytes, outName, VSDX_MIME);
+      const bytes = targetDoc
+        ? await saveDocumentBytesForId(pendingCloseDocumentId!, 'vsdx')
+        : await saveWorkbookBytes('xlsx', pendingCloseWorkbookId!);
+      triggerFallbackDownload(bytes, outName, targetDoc ? VSDX_MIME : XLSX_MIME);
       setStatusMessage(`Downloaded copy "${outName}".`);
-      closeDocument(pendingCloseDocumentId);
+      handleCloseWithoutSave();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
       setBusyAction(null);
@@ -101,12 +147,15 @@ export function SaveBeforeCloseDialog() {
     setBusyAction('snapshot');
     setErrorMessage(null);
     try {
-      const bytes = await saveDocumentBytesForId(pendingCloseDocumentId, 'vsdx');
+      const bytes = targetDoc
+        ? await saveDocumentBytesForId(pendingCloseDocumentId!, 'vsdx')
+        : await saveWorkbookBytes('xlsx', pendingCloseWorkbookId!);
       const snapshot = await saveAutoSaveSnapshot({
         fileName,
-        title: targetDoc.metadata.title,
+        title: targetDoc ? targetDoc.metadata.title : targetWb?.metadata.title || fileName,
         savedAt: new Date().toISOString(),
-        pageCount: targetDoc.pages.length,
+        pageCount: targetDoc ? targetDoc.pages.length : targetWb?.sheets.length ?? 1,
+        kind: targetDoc ? 'visio' : 'sheet',
         bytes,
       });
       if (!snapshot) {
@@ -115,7 +164,7 @@ export function SaveBeforeCloseDialog() {
         return;
       }
       setStatusMessage(`Saved recovery snapshot for "${fileName}".`);
-      closeDocument(pendingCloseDocumentId);
+      handleCloseWithoutSave();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
       setBusyAction(null);
@@ -143,7 +192,7 @@ export function SaveBeforeCloseDialog() {
           <button
             type="button"
             disabled={isBusy}
-            onClick={cancelCloseDocument}
+            onClick={handleCancel}
             aria-label="Cancel and keep document open"
             className="rounded p-1 text-[#605E5C] transition-colors hover:bg-[#E1DFDD] hover:text-[#201F1E] disabled:opacity-40"
           >
@@ -228,7 +277,7 @@ export function SaveBeforeCloseDialog() {
           <button
             type="button"
             disabled={isBusy}
-            onClick={() => closeDocument(pendingCloseDocumentId)}
+            onClick={handleCloseWithoutSave}
             className="rounded-[2px] border border-[#F1BBBC] bg-white px-3 py-1 text-[11px] font-medium text-[#A4262C] transition-colors hover:bg-[#FDE7E9] disabled:opacity-40"
           >
             Don&apos;t Save
@@ -236,7 +285,7 @@ export function SaveBeforeCloseDialog() {
           <button
             type="button"
             disabled={isBusy}
-            onClick={cancelCloseDocument}
+            onClick={handleCancel}
             className="rounded-[2px] border border-[#C8C6C4] bg-white px-3.5 py-1 text-[11px] text-[#323130] transition-colors hover:bg-[#F3F2F1] disabled:opacity-40"
           >
             Cancel

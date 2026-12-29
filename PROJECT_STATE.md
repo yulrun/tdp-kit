@@ -424,3 +424,23 @@
   - `git status -s` confirmed zero Visio files modified (`src/store/useEditorStore.ts` and Visio `src/core/*` untouched).
   - `npm run typecheck` (0 errors), `npm run test` (**38/38 files, 496/496 passed**; `mt5RibbonInspector.test.ts` 23/23), `npm run build` (`tsc -b && vite build`, 1,980 modules, 2.07s).
 - **Open caveats:** Ready for **MT6** (Google Sheets URL import, Print/PDF export, IndexedDB AutoSave/Save-Before-Close).
+
+### Pass 39 — MT6: Google Sheets URL Import, Workbook Print/PDF Export, AutoSave Recovery & Interactive Line Drawing
+- **Scope:** Implemented **MT6** plus full interactive line drawing/selection/editing/deletion on spreadsheets:
+  1. **Interactive Line Drawing & Editing (Sheets):**
+     - `src/types/sheets.ts`, `src/core/sheets/workbookFactory.ts`, `src/core/sheets/formats/xlsx/writer.ts`: Added `drawingsDirty?: boolean` on `SWorksheet` so interactive drawing mutations serialize via `buildWorksheetDrawingXml(ws.drawings)` on `.xlsx` save instead of copying stale `rawExisting`.
+     - `src/core/sheets/drawingLayout.ts`: Added `pxToDrawingAxisPoint`, `pxToDrawingCellPoint`, `resolveDrawingShapeCoords`, and `buildLineDrawingShapeFromPoints` (handling `flipH`/`flipV`, `widthEmu`, `dash`, `headEnd`/`tailEnd`).
+     - `src/core/sheets/commandStack.ts`: Added `createSetDrawingsCommand` for transactional Undo/Redo of drawing mutations.
+     - `src/store/useSheetStore.ts`: Added `drawingToolMode`, `selectedDrawingId`, `setDrawingToolMode`, `selectDrawing`, `addDrawingShape`, `updateDrawingShape`, `deleteDrawingShape`.
+     - `src/components/Sheets/SheetGrid.tsx`, `SheetWorkspace.tsx`, `SheetInspectorDock.tsx`, `SheetRibbon.tsx`: Added `Insert -> Shapes -> Draw Line` tool mode, interactive click-drag line drawing overlay, shape hit-testing & selection handles (`start`/`end`/`body` drag), right-click drawing context menu (color, width, dash, start/end arrowheads, delete), `Selected Shape` Inspector controls, and `Delete`/`Backspace`/`Escape` keyboard shortcuts.
+  2. **Public Google Sheets URL Import:**
+     - `src/core/sheets/formats/googleSheets.ts` (new): Added `parseGoogleSheetsUrl` and `fetchGoogleSheetAsXlsx` (via `.xlsx` export endpoint, no OAuth required, with friendly errors on private/HTML responses).
+     - `src/components/Sheets/ImportGoogleSheetDialog.tsx` (new), `StartScreen.tsx`, `BackstageMenu.tsx`, `SheetRibbon.tsx`: Wired Google Sheet URL import across Start Screen, Backstage (`File -> Open`), and `Data -> Get Data -> Google Sheet`.
+  3. **Workbook Print & Vector/Table PDF Export:**
+     - `src/core/sheets/formats/print/sheetPrint.ts` (new): Implemented `getPaperSizeInches`, `buildWorksheetPrintPlan` (honoring paper size, orientation, margins, scale, `fitToWidth`/`fitToHeight`, gridlines, headings, and DrawingML bounds), `renderWorksheetTileToSvgString`, and `exportWorkbookToPdf` (`svg2pdf.js` in browser + pure-JS `jsPDF` vector fallback in Node).
+     - `src/components/Shell/PrintSheetView.tsx`, `BackstageMenu.tsx`, `SheetRibbon.tsx`: Wired browser `@media print` and `Export PDF` for active workbooks.
+  4. **IndexedDB AutoSave Recovery & Save-Before-Close for Workbooks:**
+     - `src/utils/autoSaveStorage.ts`, `src/store/useSheetStore.ts`, `src/components/Shell/SaveBeforeCloseDialog.tsx`, `AutoSaveRecoveryBanner.tsx`, `src/App.tsx`: Added `kind?: 'visio' | 'sheet'` snapshots, dirty workbook AutoSave interval saving, startup recovery restore/download (`.xlsx`), and `pendingCloseWorkbookId` save/discard/cancel prompts.
+- **Tests:** Added `src/core/sheets/mt6Features.test.ts` (5 tests covering Google Sheets URL parsing & `.xlsx` fetch, worksheet print plans + SVG/PDF export with lines, interactive line creation/reversal/undo/round-trip `.xlsx` save, and store line editing + save-before-close prompts).
+- **Verified:** `npm run typecheck` (0 errors), `npm run test` (**41/41 files, 530/530 passed**), `npm run build` (`tsc -b && vite build`, 1,986 modules, 2.33s).
+- **Open caveats:** Ready for **MT7** (Split-Screen Dual-Workspace Mode `Visio | Sheets`).

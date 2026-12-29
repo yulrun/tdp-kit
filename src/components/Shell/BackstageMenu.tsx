@@ -13,6 +13,7 @@ import {
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  Globe,
   Info,
   Plus,
   Printer,
@@ -31,6 +32,8 @@ import {
   renderPageToSvgString,
 } from '@/core/formats/print/pdfExport';
 import { triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
+import { ImportGoogleSheetDialog } from '@/components/Sheets/ImportGoogleSheetDialog';
+import { exportWorkbookToPdf } from '@/core/sheets/formats/print/sheetPrint';
 import type { VsdxOutputFormat } from '@/core/formats/vsdx/writer';
 import {
   useEditorStore,
@@ -199,6 +202,7 @@ export function BackstageMenu() {
   const [sheetSaveFileName, setSheetSaveFileName] = useState<string>('Book1.xlsx');
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [googleImportOpen, setGoogleImportOpen] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [newPropName, setNewPropName] = useState('');
   const [newPropValue, setNewPropValue] = useState('');
@@ -570,14 +574,25 @@ export function BackstageMenu() {
   const handleExportPdf = async () => {
     setBusyLabel('Exporting vector PDF...');
     try {
-      const bytes = await exportDocumentToPdf(doc);
-      const copy = new Uint8Array(bytes);
-      triggerBlobDownload(
-        copy,
-        replaceExtension(doc.metadata.fileName, 'pdf'),
-        'application/pdf',
-      );
-      setStatusMessage('Exported vector PDF.');
+      if (isSheetActive && activeWorkbook) {
+        const bytes = await exportWorkbookToPdf(activeWorkbook);
+        const copy = new Uint8Array(bytes);
+        triggerBlobDownload(
+          copy,
+          replaceExtension(activeWorkbook.metadata.fileName || 'Book1.xlsx', 'pdf'),
+          'application/pdf',
+        );
+        setStatusMessage('Exported workbook PDF.');
+      } else {
+        const bytes = await exportDocumentToPdf(doc);
+        const copy = new Uint8Array(bytes);
+        triggerBlobDownload(
+          copy,
+          replaceExtension(doc.metadata.fileName, 'pdf'),
+          'application/pdf',
+        );
+        setStatusMessage('Exported vector PDF.');
+      }
     } catch (err) {
       setStatusMessage(`PDF export failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -824,13 +839,23 @@ export function BackstageMenu() {
                   <span className="font-mono">.ods</span>, <span className="font-mono">.csv</span>,{' '}
                   <span className="font-mono">.tsv</span>
                 </p>
-                <button
-                  type="button"
-                  onClick={() => void handleBrowseOpen()}
-                  className="mt-5 rounded bg-[#2B579A] px-5 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-[#1E447E]"
-                >
-                  Browse Computer...
-                </button>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleBrowseOpen()}
+                    className="rounded bg-[#2B579A] px-5 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-[#1E447E]"
+                  >
+                    Browse Computer...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGoogleImportOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded border border-[#217346] bg-white px-4 py-2 text-[12px] font-semibold text-[#185A36] transition-colors hover:bg-[#E7F2EB]"
+                  >
+                    <Globe className="h-3.5 w-3.5 text-[#217346]" />
+                    <span>Open Google Sheet URL...</span>
+                  </button>
+                </div>
               </div>
 
               <div className="mt-5 rounded border border-[#D2D0CE] bg-[#FAF9F8] p-4">
@@ -1680,6 +1705,10 @@ export function BackstageMenu() {
           )}
         </div>
       </main>
+      <ImportGoogleSheetDialog
+        open={googleImportOpen}
+        onClose={() => setGoogleImportOpen(false)}
+      />
     </div>
   );
 }

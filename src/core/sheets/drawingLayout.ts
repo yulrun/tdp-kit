@@ -715,3 +715,206 @@ export function computeQuadrantDrawingLayout(
     endCol,
   };
 }
+
+/**
+ * Inverse of `resolveAxisPx`: converts a pixel coordinate (already scaled by `zoom`)
+ * into a 0-based row/column index and EMU offset.
+ */
+export function pxToDrawingAxisPoint(
+  px: number,
+  offsets: Float64Array | readonly number[],
+  count: number,
+  defaultSizePx: number,
+  zoom: number,
+): { index: number; offsetEmu: number } {
+  const safeZoom = Math.max(0.05, zoom);
+  const clampedPx = Math.max(0, px);
+  const maxOffset = count > 0 ? offsets[count] : 0;
+
+  if (clampedPx >= maxOffset && count > 0) {
+    const extraPx = clampedPx - maxOffset;
+    const stepPx = Math.max(1, defaultSizePx * safeZoom);
+    const extraIdx = Math.floor(extraPx / stepPx);
+    const remPx = extraPx - extraIdx * stepPx;
+    return {
+      index: count + extraIdx,
+      offsetEmu: Math.max(0, Math.round((remPx / safeZoom) * EMU_PER_PX)),
+    };
+  }
+
+  let lo = 0;
+  let hi = Math.max(0, count - 1);
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (offsets[mid] <= clampedPx) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  const startPx = offsets[lo] ?? 0;
+  const remPx = Math.max(0, clampedPx - startPx);
+  return {
+    index: lo,
+    offsetEmu: Math.max(0, Math.round((remPx / safeZoom) * EMU_PER_PX)),
+  };
+}
+
+/**
+ * Converts a page-space pixel point `(xPx, yPx)` into an `SDrawingCellPoint`.
+ */
+export function pxToDrawingCellPoint(
+  xPx: number,
+  yPx: number,
+  rowOffsets: Float64Array | readonly number[],
+  colOffsets: Float64Array | readonly number[],
+  rowCount: number,
+  colCount: number,
+  defaultRowHeightPx: number,
+  defaultColWidthPx: number,
+  zoom: number,
+): { col: number; colOffEmu: number; row: number; rowOffEmu: number } {
+  const colPt = pxToDrawingAxisPoint(xPx, colOffsets, colCount, defaultColWidthPx, zoom);
+  const rowPt = pxToDrawingAxisPoint(yPx, rowOffsets, rowCount, defaultRowHeightPx, zoom);
+  return {
+    col: colPt.index,
+    colOffEmu: colPt.offsetEmu,
+    row: rowPt.index,
+    rowOffEmu: rowPt.offsetEmu,
+  };
+}
+
+/**
+ * Resolves a drawing shape's page-space bounding box and (for lines/connectors)
+ * its actual start/end coordinates accounting for `flipH`/`flipV`.
+ */
+export function resolveDrawingShapeCoords(
+  shape: SDrawingShape,
+  rowOffsets: Float64Array | readonly number[],
+  colOffsets: Float64Array | readonly number[],
+  rowCount: number,
+  colCount: number,
+  defaultRowHeightPx: number,
+  defaultColWidthPx: number,
+  zoom: number,
+): {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  sx: number;
+  sy: number;
+  ex: number;
+  ey: number;
+  isLine: boolean;
+} {
+  const box = resolveAnchorBox(
+    shape.anchor,
+    rowOffsets,
+    colOffsets,
+    rowCount,
+    colCount,
+    defaultRowHeightPx,
+    defaultColWidthPx,
+    zoom,
+  );
+  let x1 = box.x1;
+  let y1 = box.y1;
+  let x2 = box.x2;
+  let y2 = box.y2;
+  if (shape.groupSubBox) {
+    const gw = box.x2 - box.x1;
+    const gh = box.y2 - box.y1;
+    x1 = box.x1 + gw * shape.groupSubBox.u0;
+    y1 = box.y1 + gh * shape.groupSubBox.v0;
+    x2 = box.x1 + gw * shape.groupSubBox.u1;
+    y2 = box.y1 + gh * shape.groupSubBox.v1;
+  }
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
+  const minY = Math.min(y1, y2);
+  const maxY = Math.max(y1, y2);
+  const sx = shape.flipH ? maxX : minX;
+  const ex = shape.flipH ? minX : maxX;
+  const sy = shape.flipV ? maxY : minY;
+  const ey = shape.flipV ? minY : maxY;
+  const isLine = isLineOrConnectorPreset(shape.preset, shape.kind);
+  return { x1: minX, y1: minY, x2: maxX, y2: maxY, sx, sy, ex, ey, isLine };
+}
+
+/**
+ * Builds a two-cell anchored `SDrawingShape` for a straight line/arrow between two page-space points.
+ */
+export function buildLineDrawingShapeFromPoints(params: {
+  id: string;
+  name?: string;
+  sxPx: number;
+  syPx: number;
+  exPx: number;
+  eyPx: number;
+  rowOffsets: Float64Array | readonly number[];
+  colOffsets: Float64Array | readonly number[];
+  rowCount: number;
+  colCount: number;
+  defaultRowHeightPx: number;
+  defaultColWidthPx: number;
+  zoom: number;
+  color?: string;
+  widthPt?: number;
+  dash?: SDrawingDashStyle;
+  headEnd?: SDrawingArrowEnd;
+  tailEnd?: SDrawingArrowEnd;
+}): SDrawingShape {
+  const minX = Math.min(params.sxPx, params.exPx);
+  const maxX = Math.max(params.sxPx, params.exPx);
+  const minY = Math.min(params.syPx, params.eyPx);
+  const maxY = Math.max(params.syPx, params.eyPx);
+
+  const from = pxToDrawingCellPoint(
+    minX,
+    minY,
+    params.rowOffsets,
+    params.colOffsets,
+    params.rowCount,
+    params.colCount,
+    params.defaultRowHeightPx,
+    params.defaultColWidthPx,
+    params.zoom,
+  );
+  const to = pxToDrawingCellPoint(
+    maxX,
+    maxY,
+    params.rowOffsets,
+    params.colOffsets,
+    params.rowCount,
+    params.colCount,
+    params.defaultRowHeightPx,
+    params.defaultColWidthPx,
+    params.zoom,
+  );
+
+  return {
+    id: params.id,
+    name: params.name ?? 'Straight Line',
+    kind: 'connector',
+    preset: 'line',
+    anchor: {
+      type: 'twoCell',
+      editAs: 'twoCell',
+      from,
+      to,
+    },
+    flipH: params.exPx < params.sxPx,
+    flipV: params.eyPx < params.syPx,
+    stroke: {
+      color: params.color ?? '#201F1E',
+      widthEmu: Math.round((params.widthPt ?? 1.5) * 12700),
+      dash: params.dash ?? 'solid',
+      cap: 'rnd',
+      headEnd: params.headEnd,
+      tailEnd: params.tailEnd,
+    },
+    fill: { type: 'none' },
+  };
+}

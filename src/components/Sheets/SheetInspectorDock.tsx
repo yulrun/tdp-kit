@@ -105,6 +105,9 @@ export function SheetInspectorDock() {
   const clearConditionalFormats = useSheetStore((s) => s.clearConditionalFormats);
   const addNamedRange = useSheetStore((s) => s.addNamedRange);
   const deleteNamedRange = useSheetStore((s) => s.deleteNamedRange);
+  const selectedDrawingId = useSheetStore((s) => s.selectedDrawingId);
+  const updateDrawingShape = useSheetStore((s) => s.updateDrawingShape);
+  const deleteDrawingShape = useSheetStore((s) => s.deleteDrawingShape);
 
   const toggleSheetInspectorPane = useWorkspaceStore((s) => s.toggleSheetInspectorPane);
 
@@ -221,6 +224,211 @@ export function SheetInspectorDock() {
           <p className="text-[#605E5C]">No workbook active.</p>
         ) : sheetInspectorTab === 'format' ? (
           <>
+            {selectedDrawingId &&
+              (() => {
+                const selShape = activeSheet.drawings?.find((d) => d.id === selectedDrawingId);
+                if (!selShape) return null;
+                const strokeColor = selShape.stroke?.color ?? '#2563EB';
+                const strokeWidthPt = selShape.stroke?.widthEmu
+                  ? Math.round((selShape.stroke.widthEmu / 12700) * 100) / 100
+                  : 1.5;
+                const dashPreset = selShape.stroke?.dash ?? 'solid';
+                const headType = selShape.stroke?.headEnd?.type ?? 'none';
+                const tailType = selShape.stroke?.tailEnd?.type ?? 'none';
+                return (
+                  <div
+                    data-testid="sheet-inspector-selected-drawing"
+                    className="rounded border border-[#217346] bg-[#F7FCF9] p-2"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-[#185A36]">
+                        Selected Shape: {selShape.name ?? selShape.preset}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => deleteDrawingShape(selShape.id, activeSheet.id)}
+                        className="rounded border border-[#C00000]/40 bg-white px-1.5 py-0.5 text-[10px] text-[#C00000] hover:bg-[#FDE8E8]"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                    <div className="space-y-1.5 text-[10.5px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#605E5C]">Color</span>
+                        <div className="flex items-center gap-1">
+                          {['#000000', '#2563EB', '#DC2626', '#16A34A', '#D97706'].map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              title={c}
+                              onClick={() =>
+                                updateDrawingShape(
+                                  selShape.id,
+                                  (prev) => ({
+                                    ...prev,
+                                    stroke: { ...(prev.stroke ?? { widthPt: 1.5 }), color: c },
+                                  }),
+                                  'Change line color',
+                                  activeSheet.id,
+                                )
+                              }
+                              className={`h-4 w-4 rounded-sm border ${
+                                strokeColor.toUpperCase() === c ? 'ring-1 ring-[#217346]' : 'border-[#C8C6C4]'
+                              }`}
+                              style={{ backgroundColor: c }}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            value={strokeColor}
+                            onChange={(e) =>
+                              updateDrawingShape(
+                                selShape.id,
+                                (prev) => ({
+                                  ...prev,
+                                  stroke: { ...(prev.stroke ?? { widthPt: 1.5 }), color: e.target.value },
+                                }),
+                                'Change line color',
+                                activeSheet.id,
+                              )
+                            }
+                            className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#605E5C]">Width</span>
+                        <div className="flex gap-1">
+                          {[0.75, 1.5, 2.25, 3].map((w) => (
+                            <button
+                              key={w}
+                              type="button"
+                              onClick={() =>
+                                updateDrawingShape(
+                                  selShape.id,
+                                  (prev) => ({
+                                    ...prev,
+                                    stroke: { ...(prev.stroke ?? {}), widthEmu: Math.round(w * 12700) },
+                                  }),
+                                  'Change line width',
+                                  activeSheet.id,
+                                )
+                              }
+                              className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                                Math.abs(strokeWidthPt - w) < 0.1
+                                  ? 'border-[#217346] bg-[#E7F2EB] font-semibold text-[#185A36]'
+                                  : 'border-[#D2D0CE] bg-white'
+                              }`}
+                            >
+                              {w}pt
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#605E5C]">Dash</span>
+                        <select
+                          value={dashPreset}
+                          onChange={(e) =>
+                            updateDrawingShape(
+                              selShape.id,
+                              (prev) => ({
+                                ...prev,
+                                stroke: {
+                                  ...(prev.stroke ?? { color: '#2563EB' }),
+                                  dash: e.target.value as 'solid' | 'dash' | 'dot' | 'dashDot',
+                                },
+                              }),
+                              'Change line dash',
+                              activeSheet.id,
+                            )
+                          }
+                          className="rounded border border-[#C8C6C4] bg-white px-1.5 py-0.5 text-[10px]"
+                        >
+                          <option value="solid">Solid</option>
+                          <option value="dash">Dashed</option>
+                          <option value="dot">Dotted</option>
+                          <option value="dashDot">Dash-Dot</option>
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-[#605E5C]">Start Arrow</span>
+                          <select
+                            value={headType}
+                            onChange={(e) =>
+                              updateDrawingShape(
+                                selShape.id,
+                                (prev) => ({
+                                  ...prev,
+                                  stroke: {
+                                    ...(prev.stroke ?? { color: '#2563EB' }),
+                                    headEnd: {
+                                      type: e.target.value as
+                                        | 'none'
+                                        | 'triangle'
+                                        | 'arrow'
+                                        | 'stealth'
+                                        | 'diamond'
+                                        | 'oval',
+                                    },
+                                  },
+                                }),
+                                'Change start arrow',
+                                activeSheet.id,
+                              )
+                            }
+                            className="rounded border border-[#C8C6C4] bg-white px-1 py-0.5 text-[10px]"
+                          >
+                            <option value="none">None</option>
+                            <option value="triangle">Triangle</option>
+                            <option value="arrow">Open</option>
+                            <option value="stealth">Stealth</option>
+                            <option value="diamond">Diamond</option>
+                            <option value="oval">Oval</option>
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-[#605E5C]">End Arrow</span>
+                          <select
+                            value={tailType}
+                            onChange={(e) =>
+                              updateDrawingShape(
+                                selShape.id,
+                                (prev) => ({
+                                  ...prev,
+                                  stroke: {
+                                    ...(prev.stroke ?? { color: '#2563EB' }),
+                                    tailEnd: {
+                                      type: e.target.value as
+                                        | 'none'
+                                        | 'triangle'
+                                        | 'arrow'
+                                        | 'stealth'
+                                        | 'diamond'
+                                        | 'oval',
+                                    },
+                                  },
+                                }),
+                                'Change end arrow',
+                                activeSheet.id,
+                              )
+                            }
+                            className="rounded border border-[#C8C6C4] bg-white px-1 py-0.5 text-[10px]"
+                          >
+                            <option value="none">None</option>
+                            <option value="triangle">Triangle</option>
+                            <option value="arrow">Open</option>
+                            <option value="stealth">Stealth</option>
+                            <option value="diamond">Diamond</option>
+                            <option value="oval">Oval</option>
+                          </select>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             <div className="rounded border border-[#D2D0CE] bg-white p-2">
               <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
                 <span>Number Format</span>

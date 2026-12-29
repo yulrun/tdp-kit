@@ -45,11 +45,12 @@ import { SheetGrid, type SheetGridScrollHandle } from './SheetGrid';
 import { SheetTabs } from './SheetTabs';
 
 interface ContextMenuState {
-  kind: 'cell' | 'row' | 'col';
+  kind: 'cell' | 'row' | 'col' | 'drawing';
   x: number;
   y: number;
   row: number;
   col: number;
+  shapeId?: string;
 }
 
 export function SheetWorkspace() {
@@ -115,6 +116,13 @@ export function SheetWorkspace() {
   const setCellHyperlink = useSheetStore((s) => s.setCellHyperlink);
   const undo = useSheetStore((s) => s.undo);
   const redo = useSheetStore((s) => s.redo);
+  const drawingToolMode = useSheetStore((s) => s.drawingToolMode);
+  const selectedDrawingId = useSheetStore((s) => s.selectedDrawingId);
+  const setDrawingToolMode = useSheetStore((s) => s.setDrawingToolMode);
+  const selectDrawing = useSheetStore((s) => s.selectDrawing);
+  const addDrawingShape = useSheetStore((s) => s.addDrawingShape);
+  const updateDrawingShape = useSheetStore((s) => s.updateDrawingShape);
+  const deleteDrawingShape = useSheetStore((s) => s.deleteDrawingShape);
 
   const setShowSheetInspectorPane = useWorkspaceStore((s) => s.setShowSheetInspectorPane);
 
@@ -266,6 +274,157 @@ export function SheetWorkspace() {
 
   const contextMenuItems = useMemo<SheetContextMenuItem[]>(() => {
     if (!contextMenu || !activeSheet) return [];
+    if (contextMenu.kind === 'drawing' && contextMenu.shapeId) {
+      const shapeId = contextMenu.shapeId;
+      const lineColors: Array<{ label: string; color: string }> = [
+        { label: 'Black', color: '#000000' },
+        { label: 'Blue', color: '#2563EB' },
+        { label: 'Red', color: '#DC2626' },
+        { label: 'Green', color: '#16A34A' },
+        { label: 'Orange', color: '#D97706' },
+        { label: 'Purple', color: '#7C3AED' },
+        { label: 'Gray', color: '#64748B' },
+      ];
+      const widths = [0.75, 1.5, 2.25, 3];
+      const dashes: Array<{ label: string; value: 'solid' | 'dash' | 'dot' | 'dashDot' }> = [
+        { label: 'Solid', value: 'solid' },
+        { label: 'Dashed', value: 'dash' },
+        { label: 'Dotted', value: 'dot' },
+        { label: 'Dash-Dot', value: 'dashDot' },
+      ];
+      const arrows: Array<{
+        label: string;
+        value: 'none' | 'triangle' | 'arrow' | 'stealth' | 'diamond' | 'oval';
+      }> = [
+        { label: 'None', value: 'none' },
+        { label: 'Triangle', value: 'triangle' },
+        { label: 'Open', value: 'arrow' },
+        { label: 'Stealth', value: 'stealth' },
+        { label: 'Diamond', value: 'diamond' },
+        { label: 'Oval', value: 'oval' },
+      ];
+      return [
+        {
+          id: 'drawing-color',
+          label: 'Line Color',
+          icon: <Paintbrush className="h-3.5 w-3.5" />,
+          submenu: lineColors.map((c) => ({
+            id: `drawing-color-${c.label}`,
+            label: c.label,
+            onSelect: () =>
+              updateDrawingShape(
+                shapeId,
+                (prev) => ({
+                  ...prev,
+                  stroke: {
+                    ...(prev.stroke ?? { widthPt: 1.5 }),
+                    color: c.color,
+                  },
+                }),
+                'Change line color',
+                activeSheet.id,
+              ),
+          })),
+        },
+        {
+          id: 'drawing-width',
+          label: 'Line Width',
+          submenu: widths.map((w) => ({
+            id: `drawing-width-${w}`,
+            label: `${w} pt`,
+            onSelect: () =>
+              updateDrawingShape(
+                shapeId,
+                (prev) => ({
+                  ...prev,
+                  stroke: {
+                    ...(prev.stroke ?? {}),
+                    widthEmu: Math.round(w * 12700),
+                  },
+                }),
+                'Change line width',
+                activeSheet.id,
+              ),
+          })),
+        },
+        {
+          id: 'drawing-dash',
+          label: 'Dash Style',
+          submenu: dashes.map((d) => ({
+            id: `drawing-dash-${d.value}`,
+            label: d.label,
+            onSelect: () =>
+              updateDrawingShape(
+                shapeId,
+                (prev) => ({
+                  ...prev,
+                  stroke: {
+                    ...(prev.stroke ?? { color: '#2563EB' }),
+                    dash: d.value,
+                  },
+                }),
+                'Change line dash',
+                activeSheet.id,
+              ),
+          })),
+        },
+        {
+          id: 'drawing-head-arrow',
+          label: 'Start Arrow',
+          submenu: arrows.map((a) => ({
+            id: `drawing-head-${a.value}`,
+            label: a.label,
+            onSelect: () =>
+              updateDrawingShape(
+                shapeId,
+                (prev) => ({
+                  ...prev,
+                  stroke: {
+                    ...(prev.stroke ?? { color: '#2563EB', widthPt: 1.5 }),
+                    headEnd: { type: a.value },
+                  },
+                }),
+                'Change start arrow',
+                activeSheet.id,
+              ),
+          })),
+        },
+        {
+          id: 'drawing-tail-arrow',
+          label: 'End Arrow',
+          submenu: arrows.map((a) => ({
+            id: `drawing-tail-${a.value}`,
+            label: a.label,
+            onSelect: () =>
+              updateDrawingShape(
+                shapeId,
+                (prev) => ({
+                  ...prev,
+                  stroke: {
+                    ...(prev.stroke ?? { color: '#2563EB', widthPt: 1.5 }),
+                    tailEnd: { type: a.value },
+                  },
+                }),
+                'Change end arrow',
+                activeSheet.id,
+              ),
+          })),
+        },
+        { id: 'drawing-sep-1', separator: true },
+        {
+          id: 'drawing-props',
+          label: 'Line Properties...',
+          onSelect: () => openFormatInspector(),
+        },
+        {
+          id: 'drawing-delete',
+          label: 'Delete Line',
+          icon: <Trash2 className="h-3.5 w-3.5" />,
+          danger: true,
+          onSelect: () => deleteDrawingShape(shapeId, activeSheet.id),
+        },
+      ];
+    }
     const norm = normalizeRange(selection);
     const rowIndices: number[] = [];
     for (let r = norm.startRow; r <= norm.endRow; r += 1) rowIndices.push(r);
@@ -616,6 +775,8 @@ export function SheetWorkspace() {
     clearFormulaAudit,
     setSheetInspectorTab,
     setShowSheetInspectorPane,
+    updateDrawingShape,
+    deleteDrawingShape,
   ]);
 
   if (!session || !workbook || !activeSheet) return null;
@@ -778,6 +939,18 @@ export function SheetWorkspace() {
         onSetAutoFilterColumn={setAutoFilterColumn}
         onGetAutoFilterColumnValues={getAutoFilterColumnValues}
         scrollHandleRef={gridHandleRef}
+        drawingToolMode={drawingToolMode}
+        selectedDrawingId={selectedDrawingId}
+        onSelectDrawing={selectDrawing}
+        onAddDrawingShape={(shape) => addDrawingShape(shape, activeSheet.id)}
+        onUpdateDrawingShape={(id, updater, label) =>
+          updateDrawingShape(id, updater, label, activeSheet.id)
+        }
+        onDeleteDrawingShape={(id) => deleteDrawingShape(id, activeSheet.id)}
+        onCancelDrawingMode={() => setDrawingToolMode('select')}
+        onDrawingContextMenu={(e, shapeId) =>
+          setContextMenu({ kind: 'drawing', x: e.clientX, y: e.clientY, row: 0, col: 0, shapeId })
+        }
       />
 
       {/* Bottom Worksheet Tabs */}

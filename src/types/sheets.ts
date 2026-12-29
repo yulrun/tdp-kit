@@ -332,6 +332,7 @@ export interface SWorksheet {
   conditionalFormats?: SConditionalFormatRule[];
   autoFilter?: SAutoFilterState;
   drawings?: SDrawingShape[];
+  drawingsDirty?: boolean;
   drawingPath?: string;
   drawingRelId?: string;
   xmlPath?: string;

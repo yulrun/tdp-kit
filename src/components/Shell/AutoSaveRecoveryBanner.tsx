@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download, RotateCcw, Trash2, X } from 'lucide-react';
 import { formatAutoSaveFileName } from '@/core/formats/autoSave';
 import { useEditorStore } from '@/store/useEditorStore';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import {
   deleteAutoSaveSnapshot,
   listAutoSaveSnapshots,
@@ -16,7 +17,6 @@ function formatSavedTime(iso: string): string {
 }
 
 export function AutoSaveRecoveryBanner() {
-  const openFileBytes = useEditorStore((s) => s.openFileBytes);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
   const [snapshots, setSnapshots] = useState<AutoSaveSnapshotRecord[]>([]);
@@ -44,13 +44,17 @@ export function AutoSaveRecoveryBanner() {
 
   const handleRestore = async () => {
     clearActiveFileHandle();
-    await openFileBytes(selected.bytes, selected.fileName);
+    await useWorkspaceStore.getState().openAnyFileBytes(selected.bytes, selected.fileName);
     setStatusMessage(`Recovered "${selected.fileName}" from browser AutoSave.`);
     setDismissed(true);
   };
 
+  const isSheetSnap =
+    selected.kind === 'sheet' || /\.(xlsx|xlsm|xls|ods|csv|tsv)$/i.test(selected.fileName);
+
   const handleDownload = () => {
-    const outName = formatAutoSaveFileName(selected.fileName, 'vsdx');
+    const ext = isSheetSnap ? 'xlsx' : 'vsdx';
+    const outName = formatAutoSaveFileName(selected.fileName, ext);
     triggerFallbackDownload(selected.bytes, outName, 'application/octet-stream');
     setStatusMessage(`Downloaded recovery copy "${outName}".`);
   };
@@ -111,7 +115,7 @@ export function AutoSaveRecoveryBanner() {
           className="inline-flex items-center gap-1 rounded border border-[#C8A400] bg-white px-2 py-0.5 text-[11px] font-medium text-[#323130] hover:bg-[#FFF9E6]"
         >
           <Download className="h-3 w-3" />
-          Download .vsdx
+          {isSheetSnap ? 'Download .xlsx' : 'Download .vsdx'}
         </button>
         <button
           type="button"

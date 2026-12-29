@@ -3,14 +3,22 @@ import { flushSync } from 'react-dom';
 import { renderPageToSvgString } from '@/core/formats/print/pdfExport';
 import { computePrintTiles, type PrintTilingPlan } from '@/core/formats/print/tiling';
 import { resolvePageCell } from '@/core/shapesheet/inheritance';
+import {
+  buildWorksheetPrintPlan,
+  renderWorksheetTileToSvgString,
+  type SheetPrintPlan,
+} from '@/core/sheets/formats/print/sheetPrint';
 import { useEditorStore } from '@/store/useEditorStore';
+import { useSheetStore } from '@/store/useSheetStore';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { VPage } from '@/types/visio';
 
 const PRINT_STYLE_ID = 'openvisio-print-page-style';
 const PREPARE_PRINT_EVENT = 'openvisio:prepare-print';
 const PRINT_DPI = 96;
 
-interface PrintSnapshot {
+interface VisioPrintSnapshot {
+  kind: 'visio';
   svg: string;
   layout: PrintTilingPlan;
   marginLeft: number;
@@ -18,6 +26,14 @@ interface PrintSnapshot {
   pageWidth: number;
   pageHeight: number;
 }
+
+interface SheetPrintSnapshot {
+  kind: 'sheet';
+  plan: SheetPrintPlan;
+  tileSvgs: string[];
+}
+
+type PrintSnapshot = VisioPrintSnapshot | SheetPrintSnapshot;
 
 function readPageMarginIn(page: VPage, cellName: string, fallback = 0.25): number {
   const cell = resolvePageCell(page, cellName)?.cell;
@@ -81,6 +97,34 @@ export function PrintSheetView() {
 
   useLayoutEffect(() => {
     const preparePrint = () => {
+      const workspaceState = useWorkspaceStore.getState();
+      const sheetState = useSheetStore.getState();
+      if (workspaceState.activeMode === 'sheet' && sheetState.hasOpenWorkbook) {
+        const session = sheetState.openWorkbooks.find(
+          (w) => w.id === sheetState.activeWorkbookId,
+        );
+        const wb = session?.workbook;
+        const ws =
+          wb?.sheets.find((s) => s.id === session?.activeSheetId) ?? wb?.sheets[0];
+        if (!wb || !ws) {
+          flushSync(() => setSnapshot(null));
+          return;
+        }
+        const plan = buildWorksheetPrintPlan(ws);
+        upsertPrintPageStyle(plan.paperWidthIn, plan.paperHeightIn);
+        const tileSvgs = plan.tiles.map((tile) =>
+          renderWorksheetTileToSvgString(wb, ws, plan, tile),
+        );
+        flushSync(() => {
+          setSnapshot({
+            kind: 'sheet',
+            plan,
+            tileSvgs,
+          });
+        });
+        return;
+      }
+
       const state = useEditorStore.getState();
       const page = state.doc.pages.find((p) => p.id === state.activePageId) ?? state.doc.pages[0];
       if (!page) return;
@@ -98,6 +142,7 @@ export function PrintSheetView() {
 
       flushSync(() => {
         setSnapshot({
+          kind: 'visio',
           svg,
           layout,
           marginLeft,
@@ -124,6 +169,33 @@ export function PrintSheetView() {
 
   if (!snapshot) {
     return <div className="print-only" aria-hidden="true" />;
+  }
+
+  if (snapshot.kind === 'sheet') {
+    const { plan, tileSvgs } = snapshot;
+    return (
+      <div className="print-only" aria-hidden="true">
+        {plan.tiles.map((tile, idx) => (
+          <div
+            key={tile.pageIndex}
+            className="print-sheet"
+            style={{
+              width: `${plan.paperWidthIn}in`,
+              height: `${plan.paperHeightIn}in`,
+              position: 'relative',
+              overflow: 'hidden',
+              background: '#FFFFFF',
+            }}
+          >
+            <div
+              className="[&>svg]:block [&>svg]:h-full [&>svg]:w-full"
+              style={{ width: '100%', height: '100%' }}
+              dangerouslySetInnerHTML={{ __html: tileSvgs[idx] ?? '' }}
+            />
+          </div>
+        ))}
+      </div>
+    );
   }
 
   const { svg, layout, marginLeft, marginTop, pageWidth, pageHeight } = snapshot;

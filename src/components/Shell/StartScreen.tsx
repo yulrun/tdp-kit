@@ -4,9 +4,11 @@ import {
   Clock,
   FileSpreadsheet,
   FolderOpen,
+  Globe,
   Trash2,
   X,
 } from 'lucide-react';
+import { ImportGoogleSheetDialog } from '@/components/Sheets/ImportGoogleSheetDialog';
 import { VisioFileIcon } from '@/components/Shell/VisioFileIcon';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -40,6 +42,7 @@ export function StartScreen() {
   const [recentWarning, setRecentWarning] = useState<string | null>(null);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [googleImportOpen, setGoogleImportOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -233,6 +236,18 @@ export function StartScreen() {
           </button>
         </div>
 
+        <div className="mt-2.5 flex justify-center">
+          <button
+            type="button"
+            disabled={busyLabel !== null}
+            onClick={() => setGoogleImportOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded border border-[#D2D0CE] bg-[#FAF9F8] px-3 py-1.5 text-[11px] font-medium text-[#185A36] transition-colors hover:border-[#217346] hover:bg-[#E7F2EB] disabled:opacity-60"
+          >
+            <Globe className="h-3.5 w-3.5 text-[#217346]" />
+            <span>Open Public Google Sheet URL...</span>
+          </button>
+        </div>
+
         {busyLabel && (
           <div className="mt-3 rounded border border-[#2B579A]/30 bg-[#E1ECFA] px-3 py-1.5 text-center text-[11px] font-medium text-[#2B579A]">
             {busyLabel}
@@ -329,6 +344,10 @@ export function StartScreen() {
           )}
         </div>
       </div>
+      <ImportGoogleSheetDialog
+        open={googleImportOpen}
+        onClose={() => setGoogleImportOpen(false)}
+      />
     </div>
   );
 }

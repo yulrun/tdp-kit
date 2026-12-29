@@ -227,6 +227,7 @@ export function cloneWorksheet(ws: SWorksheet): SWorksheet {
         }
       : undefined,
     drawings: ws.drawings ? ws.drawings.map(cloneDrawingShape) : undefined,
+    drawingsDirty: ws.drawingsDirty,
     drawingPath: ws.drawingPath,
     drawingRelId: ws.drawingRelId,
   };

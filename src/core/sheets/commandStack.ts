@@ -9,6 +9,7 @@ import type {
   SCellStyle,
   SColMeta,
   SConditionalFormatRule,
+  SDrawingShape,
   SMergedRange,
   SNamedRange,
   SPrintSetup,
@@ -17,7 +18,7 @@ import type {
   SWorksheet,
 } from '../../types/sheets';
 import { cellKey, parseCellKey, shiftFormulaRefs } from './cellAddress';
-import { cloneCellStyle } from './workbookFactory';
+import { cloneCellStyle, cloneDrawingShape } from './workbookFactory';
 
 export interface SheetCommand<T = SWorkbook> {
   readonly label: string;
@@ -1458,6 +1459,44 @@ export function createSetPrintSetupCommand(
       return updateWorksheet(wb, sheetId, (curr) => ({
         ...curr,
         printSetup: prev ? { ...prev } : undefined,
+      }));
+    },
+  };
+}
+
+export function createSetDrawingsCommand(
+  sheetId: string,
+  nextDrawings: readonly SDrawingShape[],
+  label = 'Edit Drawings',
+): SheetCommand<SWorkbook> {
+  let prev: SDrawingShape[] | undefined;
+  let prevDirty: boolean | undefined;
+  let captured = false;
+  const nextSnap = nextDrawings.map(cloneDrawingShape);
+
+  return {
+    label,
+    timestamp: Date.now(),
+    execute(wb: SWorkbook): SWorkbook {
+      const ws = wb.sheets.find((s) => s.id === sheetId);
+      if (!ws) return wb;
+      if (!captured) {
+        prev = ws.drawings ? ws.drawings.map(cloneDrawingShape) : undefined;
+        prevDirty = ws.drawingsDirty;
+        captured = true;
+      }
+      return updateWorksheet(wb, sheetId, (curr) => ({
+        ...curr,
+        drawings: nextSnap.map(cloneDrawingShape),
+        drawingsDirty: true,
+      }));
+    },
+    undo(wb: SWorkbook): SWorkbook {
+      if (!captured) return wb;
+      return updateWorksheet(wb, sheetId, (curr) => ({
+        ...curr,
+        drawings: prev ? prev.map(cloneDrawingShape) : undefined,
+        drawingsDirty: prevDirty,
       }));
     },
   };

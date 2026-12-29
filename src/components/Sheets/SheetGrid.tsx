@@ -27,7 +27,10 @@ import {
 import type { SheetClipboardPayload } from '@/core/sheets/clipboard';
 import { evaluateWorksheetConditionalFormatting } from '@/core/sheets/conditionalFormatting';
 import {
+  buildLineDrawingShapeFromPoints,
   computeQuadrantDrawingLayout,
+  pxToDrawingCellPoint,
+  resolveDrawingShapeCoords,
   type DrawingMarkerDef,
   type QuadrantDrawingLayout,
 } from '@/core/sheets/drawingLayout';
@@ -74,6 +77,7 @@ import type {
   SAutoFilterColumn,
   SCellRef,
   SCellStyle,
+  SDrawingShape,
   SMergedRange,
   SRangeRef,
   SWorkbook,
@@ -136,6 +140,18 @@ export interface SheetGridProps {
   onSetAutoFilterColumn?: (col: number, colFilter: SAutoFilterColumn | undefined) => void;
   onGetAutoFilterColumnValues?: (col: number) => string[];
   scrollHandleRef?: React.MutableRefObject<SheetGridScrollHandle | null>;
+  drawingToolMode?: 'select' | 'drawLine';
+  selectedDrawingId?: string | null;
+  onSelectDrawing?: (id: string | null) => void;
+  onAddDrawingShape?: (shape: SDrawingShape) => void;
+  onUpdateDrawingShape?: (
+    id: string,
+    updater: (s: SDrawingShape) => SDrawingShape,
+    label?: string,
+  ) => void;
+  onDeleteDrawingShape?: (id: string) => void;
+  onCancelDrawingMode?: () => void;
+  onDrawingContextMenu?: (e: ReactMouseEvent, shapeId: string) => void;
 }
 
 const ROW_OVERSCAN = 6;
@@ -239,6 +255,14 @@ export function SheetGrid({
   onSetAutoFilterColumn,
   onGetAutoFilterColumnValues,
   scrollHandleRef,
+  drawingToolMode = 'select',
+  selectedDrawingId = null,
+  onSelectDrawing,
+  onAddDrawingShape,
+  onUpdateDrawingShape,
+  onDeleteDrawingShape,
+  onCancelDrawingMode,
+  onDrawingContextMenu,
 }: SheetGridProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cellEditorRef = useRef<HTMLTextAreaElement | null>(null);
@@ -299,6 +323,27 @@ export function SheetGrid({
     shiftFocusRef.current = null;
   }, [activeCell.row, activeCell.col]);
   const fillDragRef = useRef<{ source: SRangeRef } | null>(null);
+  const [drawLineDraft, setDrawLineDraft] = useState<{
+    sx: number;
+    sy: number;
+    ex: number;
+    ey: number;
+  } | null>(null);
+  const [drawingEditDrag, setDrawingEditDrag] = useState<{
+    shapeId: string;
+    mode: 'start' | 'end' | 'body';
+    initSx: number;
+    initSy: number;
+    initEx: number;
+    initEy: number;
+    startPointerX: number;
+    startPointerY: number;
+    currSx: number;
+    currSy: number;
+    currEx: number;
+    currEy: number;
+    isLine: boolean;
+  } | null>(null);
   const formatPainterActiveRef = useRef(formatPainterActive);
   formatPainterActiveRef.current = formatPainterActive;
   const applyFormatPainterRef = useRef(onApplyFormatPainter);
@@ -1136,6 +1181,9 @@ export function SheetGrid({
 
   const handleCellMouseDown = (e: ReactMouseEvent, rowIdx: number, colIdx: number) => {
     if (e.button !== 0) return;
+    if (selectedDrawingId && onSelectDrawing) {
+      onSelectDrawing(null);
+    }
     const origin = resolveCellToMergeOrigin(rowIdx, colIdx, mergeLookup);
 
     // Ctrl/Cmd+Click opens hyperlink safely
@@ -1377,6 +1425,13 @@ export function SheetGrid({
       if (isEditing) {
         e.preventDefault();
         onCancelEdit();
+      } else if (drawingToolMode === 'drawLine' && onCancelDrawingMode) {
+        e.preventDefault();
+        setDrawLineDraft(null);
+        onCancelDrawingMode();
+      } else if (selectedDrawingId && onSelectDrawing) {
+        e.preventDefault();
+        onSelectDrawing(null);
       } else if (formatPainterActive && onCancelFormatPainter) {
         e.preventDefault();
         onCancelFormatPainter();
@@ -1395,7 +1450,11 @@ export function SheetGrid({
 
     if (key === 'Delete' || key === 'Backspace') {
       e.preventDefault();
-      onClearRange(normSelection);
+      if (selectedDrawingId && onDeleteDrawingShape) {
+        onDeleteDrawingShape(selectedDrawingId);
+      } else {
+        onClearRange(normSelection);
+      }
       return;
     }
 
@@ -1930,26 +1989,66 @@ export function SheetGrid({
         }}
       >
         {markers.length > 0 && <defs>{markers.map(renderDrawingMarker)}</defs>}
-        {shapes.map((s) => (
-          <g key={s.id} data-shape-id={s.id} data-shape-name={s.name}>
-            {s.element === 'line' ? (
-              <line
-                x1={s.x1}
-                y1={s.y1}
-                x2={s.x2}
-                y2={s.y2}
-                stroke={s.stroke}
-                strokeWidth={s.strokeWidth}
-                strokeOpacity={s.strokeOpacity}
-                strokeDasharray={s.strokeDasharray}
-                strokeLinecap={s.strokeLinecap}
-                strokeLinejoin={s.strokeLinejoin}
-                fill="none"
-                markerStart={s.markerStart}
-                markerEnd={s.markerEnd}
-                transform={s.transform}
-              />
-            ) : s.element === 'rect' ? (
+        {shapes.map((s) => {
+          const isInteractive =
+            drawingToolMode === 'select' && Boolean(onSelectDrawing || onDrawingContextMenu);
+          return (
+            <g
+              key={s.id}
+              data-shape-id={s.id}
+              data-shape-name={s.name}
+              style={
+                isInteractive
+                  ? { pointerEvents: 'auto', cursor: 'move' }
+                  : undefined
+              }
+              onMouseDown={(e) => {
+                if (!isInteractive) return;
+                if (e.button === 0) {
+                  e.stopPropagation();
+                  onSelectDrawing?.(s.id);
+                }
+              }}
+              onContextMenu={(e) => {
+                if (!isInteractive) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onSelectDrawing?.(s.id);
+                onDrawingContextMenu?.(e, s.id);
+              }}
+            >
+              {s.element === 'line' ? (
+                <>
+                  {isInteractive && (
+                    <line
+                      x1={s.x1}
+                      y1={s.y1}
+                      x2={s.x2}
+                      y2={s.y2}
+                      stroke="transparent"
+                      strokeWidth={Math.max(14, s.strokeWidth + 10)}
+                      fill="none"
+                      transform={s.transform}
+                    />
+                  )}
+                  <line
+                    x1={s.x1}
+                    y1={s.y1}
+                    x2={s.x2}
+                    y2={s.y2}
+                    stroke={s.stroke}
+                    strokeWidth={s.strokeWidth}
+                    strokeOpacity={s.strokeOpacity}
+                    strokeDasharray={s.strokeDasharray}
+                    strokeLinecap={s.strokeLinecap}
+                    strokeLinejoin={s.strokeLinejoin}
+                    fill="none"
+                    markerStart={s.markerStart}
+                    markerEnd={s.markerEnd}
+                    transform={s.transform}
+                  />
+                </>
+              ) : s.element === 'rect' ? (
               <rect
                 x={s.x}
                 y={s.y}
@@ -2015,8 +2114,348 @@ export function SheetGrid({
               </text>
             )}
           </g>
-        ))}
+          );
+        })}
       </svg>
+    );
+  };
+
+  const pointerToGridPx = (clientX: number, clientY: number) => {
+    const el = containerRef.current;
+    if (!el) return { x: 0, y: 0 };
+    const rect = el.getBoundingClientRect();
+    return {
+      x: Math.max(0, clientX - rect.left + el.scrollLeft - rowHeaderW),
+      y: Math.max(0, clientY - rect.top + el.scrollTop - colHeaderH),
+    };
+  };
+
+  const renderInteractiveDrawingOverlay = () => {
+    const contentW = Math.max(0, totalW - rowHeaderW);
+    const contentH = Math.max(0, totalH - colHeaderH);
+    const defaultRowPx = rowHeightPtToPx(worksheet.defaultRowHeight || DEFAULT_ROW_HEIGHT_PT) * zoom;
+    const defaultColPx = colWidthUnitsToPx(worksheet.defaultColWidth || DEFAULT_COL_WIDTH_CHARS) * zoom;
+
+    const selectedShape =
+      drawingToolMode === 'select' && selectedDrawingId
+        ? worksheet.drawings?.find((d) => d.id === selectedDrawingId)
+        : undefined;
+
+    const selectedCoords = selectedShape
+      ? resolveDrawingShapeCoords(
+          selectedShape,
+          rowLayout.offsets,
+          colLayout.offsets,
+          rowCount,
+          colCount,
+          defaultRowPx,
+          defaultColPx,
+          zoom,
+        )
+      : null;
+
+    const activeDrag =
+      drawingEditDrag && selectedShape && drawingEditDrag.shapeId === selectedShape.id
+        ? drawingEditDrag
+        : null;
+
+    const sx = activeDrag ? activeDrag.currSx : selectedCoords?.sx ?? 0;
+    const sy = activeDrag ? activeDrag.currSy : selectedCoords?.sy ?? 0;
+    const ex = activeDrag ? activeDrag.currEx : selectedCoords?.ex ?? 0;
+    const ey = activeDrag ? activeDrag.currEy : selectedCoords?.ey ?? 0;
+
+    const startDrawingDrag = (
+      e: ReactPointerEvent<SVGElement>,
+      mode: 'start' | 'end' | 'body',
+    ) => {
+      if (!selectedShape || !selectedCoords || e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const pt = pointerToGridPx(e.clientX, e.clientY);
+      setDrawingEditDrag({
+        shapeId: selectedShape.id,
+        mode,
+        initSx: selectedCoords.sx,
+        initSy: selectedCoords.sy,
+        initEx: selectedCoords.ex,
+        initEy: selectedCoords.ey,
+        startPointerX: pt.x,
+        startPointerY: pt.y,
+        currSx: selectedCoords.sx,
+        currSy: selectedCoords.sy,
+        currEx: selectedCoords.ex,
+        currEy: selectedCoords.ey,
+        isLine: selectedCoords.isLine,
+      });
+    };
+
+    const handleDrawingDragMove = (e: ReactPointerEvent<SVGElement>) => {
+      if (!drawingEditDrag) return;
+      const pt = pointerToGridPx(e.clientX, e.clientY);
+      const dx = pt.x - drawingEditDrag.startPointerX;
+      const dy = pt.y - drawingEditDrag.startPointerY;
+      setDrawingEditDrag((prev) => {
+        if (!prev) return null;
+        if (prev.mode === 'start') {
+          return { ...prev, currSx: Math.max(0, pt.x), currSy: Math.max(0, pt.y) };
+        }
+        if (prev.mode === 'end') {
+          return { ...prev, currEx: Math.max(0, pt.x), currEy: Math.max(0, pt.y) };
+        }
+        return {
+          ...prev,
+          currSx: Math.max(0, prev.initSx + dx),
+          currSy: Math.max(0, prev.initSy + dy),
+          currEx: Math.max(0, prev.initEx + dx),
+          currEy: Math.max(0, prev.initEy + dy),
+        };
+      });
+    };
+
+    const handleDrawingDragUp = (e: ReactPointerEvent<SVGElement>) => {
+      if (!drawingEditDrag || !selectedShape) return;
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore if already released
+      }
+      const drag = drawingEditDrag;
+      setDrawingEditDrag(null);
+      if (
+        drag.currSx === drag.initSx &&
+        drag.currSy === drag.initSy &&
+        drag.currEx === drag.initEx &&
+        drag.currEy === drag.initEy
+      ) {
+        return;
+      }
+      if (!onUpdateDrawingShape) return;
+
+      const minX = Math.min(drag.currSx, drag.currEx);
+      const maxX = Math.max(drag.currSx, drag.currEx);
+      const minY = Math.min(drag.currSy, drag.currEy);
+      const maxY = Math.max(drag.currSy, drag.currEy);
+
+      const fromPt = pxToDrawingCellPoint(
+        minX,
+        minY,
+        rowLayout.offsets,
+        colLayout.offsets,
+        rowCount,
+        colCount,
+        defaultRowPx,
+        defaultColPx,
+        zoom,
+      );
+      const toPt = pxToDrawingCellPoint(
+        maxX,
+        maxY,
+        rowLayout.offsets,
+        colLayout.offsets,
+        rowCount,
+        colCount,
+        defaultRowPx,
+        defaultColPx,
+        zoom,
+      );
+
+      onUpdateDrawingShape(
+        selectedShape.id,
+        (prev) => ({
+          ...prev,
+          anchor: {
+            type: 'twoCell',
+            editAs: 'twoCell',
+            from: fromPt,
+            to: toPt,
+          },
+          ...(drag.isLine
+            ? {
+                flipH: drag.currEx < drag.currSx,
+                flipV: drag.currEy < drag.currSy,
+              }
+            : {}),
+        }),
+        drag.mode === 'body' ? 'Move shape' : 'Resize line',
+      );
+    };
+
+    return (
+      <>
+        {drawingToolMode === 'drawLine' && (
+          <div
+            data-testid="sheet-draw-line-overlay"
+            className="absolute cursor-crosshair"
+            style={{
+              top: colHeaderH,
+              left: rowHeaderW,
+              width: contentW,
+              height: contentH,
+              zIndex: 9,
+            }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              const pt = pointerToGridPx(e.clientX, e.clientY);
+              setDrawLineDraft({ sx: pt.x, sy: pt.y, ex: pt.x, ey: pt.y });
+            }}
+            onPointerMove={(e) => {
+              if (!drawLineDraft) return;
+              const pt = pointerToGridPx(e.clientX, e.clientY);
+              setDrawLineDraft((prev) => (prev ? { ...prev, ex: pt.x, ey: pt.y } : null));
+            }}
+            onPointerUp={(e) => {
+              if (!drawLineDraft) return;
+              try {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              const draftLine = drawLineDraft;
+              setDrawLineDraft(null);
+              if (Math.hypot(draftLine.ex - draftLine.sx, draftLine.ey - draftLine.sy) < 4) {
+                return;
+              }
+              if (onAddDrawingShape) {
+                const newShape = buildLineDrawingShapeFromPoints({
+                  id: `shape-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  sxPx: draftLine.sx,
+                  syPx: draftLine.sy,
+                  exPx: draftLine.ex,
+                  eyPx: draftLine.ey,
+                  rowOffsets: rowLayout.offsets,
+                  colOffsets: colLayout.offsets,
+                  rowCount,
+                  colCount,
+                  defaultRowHeightPx: defaultRowPx,
+                  defaultColWidthPx: defaultColPx,
+                  zoom,
+                  color: '#2563EB',
+                  widthPt: 1.5,
+                  name: `Line ${(worksheet.drawings?.length ?? 0) + 1}`,
+                });
+                onAddDrawingShape(newShape);
+              }
+            }}
+          >
+            {drawLineDraft && (
+              <svg
+                className="pointer-events-none h-full w-full"
+                style={{ overflow: 'visible' }}
+              >
+                <line
+                  x1={drawLineDraft.sx}
+                  y1={drawLineDraft.sy}
+                  x2={drawLineDraft.ex}
+                  y2={drawLineDraft.ey}
+                  stroke="#2563EB"
+                  strokeWidth={2}
+                  strokeDasharray="4 2"
+                />
+                <circle cx={drawLineDraft.sx} cy={drawLineDraft.sy} r={4} fill="#FFFFFF" stroke="#2563EB" strokeWidth={2} />
+                <circle cx={drawLineDraft.ex} cy={drawLineDraft.ey} r={4} fill="#FFFFFF" stroke="#2563EB" strokeWidth={2} />
+              </svg>
+            )}
+          </div>
+        )}
+
+        {selectedShape && selectedCoords && (
+          <svg
+            data-testid="sheet-selected-drawing-overlay"
+            className="pointer-events-none absolute"
+            style={{
+              top: colHeaderH,
+              left: rowHeaderW,
+              width: contentW,
+              height: contentH,
+              zIndex: 8,
+              overflow: 'visible',
+            }}
+          >
+            {activeDrag && selectedCoords.isLine && (
+              <line
+                x1={sx}
+                y1={sy}
+                x2={ex}
+                y2={ey}
+                stroke="#2563EB"
+                strokeWidth={2}
+                strokeDasharray="5 3"
+              />
+            )}
+            {selectedCoords.isLine ? (
+              <>
+                <line
+                  x1={sx}
+                  y1={sy}
+                  x2={ex}
+                  y2={ey}
+                  stroke="transparent"
+                  strokeWidth={14}
+                  style={{ pointerEvents: 'auto', cursor: 'move' }}
+                  onPointerDown={(e) => startDrawingDrag(e, 'body')}
+                  onPointerMove={handleDrawingDragMove}
+                  onPointerUp={handleDrawingDragUp}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onDrawingContextMenu?.(e, selectedShape.id);
+                  }}
+                />
+                <circle
+                  data-testid="drawing-handle-start"
+                  cx={sx}
+                  cy={sy}
+                  r={5}
+                  fill="#FFFFFF"
+                  stroke="#2563EB"
+                  strokeWidth={2}
+                  style={{ pointerEvents: 'auto', cursor: 'grab' }}
+                  onPointerDown={(e) => startDrawingDrag(e, 'start')}
+                  onPointerMove={handleDrawingDragMove}
+                  onPointerUp={handleDrawingDragUp}
+                />
+                <circle
+                  data-testid="drawing-handle-end"
+                  cx={ex}
+                  cy={ey}
+                  r={5}
+                  fill="#FFFFFF"
+                  stroke="#2563EB"
+                  strokeWidth={2}
+                  style={{ pointerEvents: 'auto', cursor: 'grab' }}
+                  onPointerDown={(e) => startDrawingDrag(e, 'end')}
+                  onPointerMove={handleDrawingDragMove}
+                  onPointerUp={handleDrawingDragUp}
+                />
+              </>
+            ) : (
+              <rect
+                x={Math.min(sx, ex)}
+                y={Math.min(sy, ey)}
+                width={Math.max(4, Math.abs(ex - sx))}
+                height={Math.max(4, Math.abs(ey - sy))}
+                fill="transparent"
+                stroke="#2563EB"
+                strokeWidth={1.5}
+                strokeDasharray="4 2"
+                style={{ pointerEvents: 'auto', cursor: 'move' }}
+                onPointerDown={(e) => startDrawingDrag(e, 'body')}
+                onPointerMove={handleDrawingDragMove}
+                onPointerUp={handleDrawingDragUp}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onDrawingContextMenu?.(e, selectedShape.id);
+                }}
+              />
+            )}
+          </svg>
+        )}
+      </>
     );
   };
 
@@ -2524,6 +2963,7 @@ export function SheetGrid({
               )}
             {renderBorderLayer(mainBorderLayout, colHeaderH, rowHeaderW, 'main')}
             {renderDrawingLayer(mainDrawingLayout, colHeaderH, rowHeaderW, 'main', false)}
+            {renderInteractiveDrawingOverlay()}
             {renderOverlays(colHeaderH, rowHeaderW, activeInMain || (!activeInTop && !activeInLeft && !activeInTopLeft))}
           </div>
 
