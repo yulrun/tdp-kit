@@ -31,7 +31,6 @@ import {
   Crosshair,
   Database,
   FilePlus2,
-  Files,
   FileSpreadsheet,
   FlipHorizontal2,
   FlipVertical2,
@@ -59,7 +58,6 @@ import {
   PenLine,
   PenTool,
   Printer,
-  Redo2,
   RotateCcw,
   RotateCw,
   Ruler,
@@ -73,7 +71,6 @@ import {
   Trash2,
   Type,
   Underline,
-  Undo2,
   Ungroup,
   Unlink,
   Upload,
@@ -92,7 +89,6 @@ import {
   resolvePaperKindForSize,
   type PaperSizeId,
 } from '@/core/formats/print/tiling';
-import { DownloadLatestButton } from '@/components/Shell/DownloadLatestButton';
 import type { RouteStyle } from '@/core/routing/connectorRouter';
 import {
   resolveEffectiveSections,
@@ -117,7 +113,6 @@ const PT_TO_IN = 1 / 72;
 
 type PopoverId =
   | 'shapes'
-  | 'sheets'
   | 'fontColor'
   | 'textBkgnd'
   | 'fill'
@@ -402,21 +397,8 @@ export function Ribbon() {
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
 
   const doc = useEditorStore((s) => s.doc);
-  const openDocuments = useEditorStore((s) => s.openDocuments);
-  const activeDocumentId = useEditorStore((s) => s.activeDocumentId);
-  const hasUnsavedChanges = useEditorStore((s) => s.hasUnsavedChanges);
-  const switchDocument = useEditorStore((s) => s.switchDocument);
-  const requestCloseDocument = useEditorStore((s) => s.requestCloseDocument);
-  const newDocument = useEditorStore((s) => s.newDocument);
   const activePageId = useEditorStore((s) => s.activePageId);
   const selectedShapeIds = useEditorStore((s) => s.selectedShapeIds);
-
-  const canUndo = useEditorStore((s) => s.canUndo);
-  const canRedo = useEditorStore((s) => s.canRedo);
-  const undoLabel = useEditorStore((s) => s.undoLabel);
-  const redoLabel = useEditorStore((s) => s.redoLabel);
-  const undo = useEditorStore((s) => s.undo);
-  const redo = useEditorStore((s) => s.redo);
 
   const beginTransaction = useEditorStore((s) => s.beginTransaction);
   const commitTransaction = useEditorStore((s) => s.commitTransaction);
@@ -429,8 +411,6 @@ export function Ribbon() {
   const startFormatPainter = useEditorStore((s) => s.startFormatPainter);
   const cancelFormatPainter = useEditorStore((s) => s.cancelFormatPainter);
 
-  const duplicateSelectedShapes = useEditorStore((s) => s.duplicateSelectedShapes);
-  const deleteSelectedShapes = useEditorStore((s) => s.deleteSelectedShapes);
   const batchUpdateShapeCells = useEditorStore((s) => s.batchUpdateShapeCells);
   const editingTextShapeId = useEditorStore((s) => s.editingTextShapeId);
   const activeTextSelection = useEditorStore((s) => s.activeTextSelection);
@@ -1540,7 +1520,6 @@ export function Ribbon() {
           );
         })}
         <div className="ml-auto flex items-center gap-1.5">
-          <DownloadLatestButton />
           <button
             type="button"
             aria-expanded={showRibbon}
@@ -1605,40 +1584,6 @@ export function Ribbon() {
                       startFormatPainter();
                     }
                   }}
-                />
-              </div>
-            </RibbonGroup>
-
-            {/* Edit */}
-            <RibbonGroup title="Edit">
-              <div className="grid grid-cols-2 gap-0.5">
-                <MiniRibbonBtn
-                  icon={<Undo2 className="h-3 w-3" />}
-                  label="Undo"
-                  title={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}
-                  disabled={!canUndo}
-                  onClick={undo}
-                />
-                <MiniRibbonBtn
-                  icon={<Redo2 className="h-3 w-3" />}
-                  label="Redo"
-                  title={redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : 'Redo (Ctrl+Y)'}
-                  disabled={!canRedo}
-                  onClick={redo}
-                />
-                <MiniRibbonBtn
-                  icon={<Copy className="h-3 w-3" />}
-                  label="Dup."
-                  title="Duplicate (Ctrl+D)"
-                  disabled={!hasSelection}
-                  onClick={duplicateSelectedShapes}
-                />
-                <MiniRibbonBtn
-                  icon={<Trash2 className="h-3 w-3" />}
-                  label="Delete"
-                  title="Delete Selected (Del)"
-                  disabled={!hasSelection}
-                  onClick={deleteSelectedShapes}
                 />
               </div>
             </RibbonGroup>
@@ -2277,23 +2222,6 @@ export function Ribbon() {
                 compact
               />
             </RibbonGroup>
-
-            {/* Open Sheets Switcher */}
-            <RibbonGroup title="Sheets">
-              <RibbonBtn
-                dataTrigger
-                icon={<Files className="h-4 w-4 text-[#2B579A]" />}
-                label={
-                  <span className="inline-flex items-center gap-0.5">
-                    Sheets ({openDocuments.length}) <ChevronDown className="h-2.5 w-2.5" />
-                  </span>
-                }
-                active={popover?.id === 'sheets'}
-                title="Switch between open sheets or close a sheet"
-                onClick={(el) => togglePopover('sheets', el)}
-                compact
-              />
-            </RibbonGroup>
           </>
         )}
 
@@ -2785,9 +2713,7 @@ export function Ribbon() {
           ref={popoverRef}
           anchorRect={popover.rect}
           width={
-            popover.id === 'sheets'
-              ? 280
-              : popover.id === 'line'
+            popover.id === 'line'
               ? 248
               : popover.id === 'hyperlink'
                 ? 260
@@ -2807,76 +2733,6 @@ export function Ribbon() {
                         : 164
           }
         >
-          {popover.id === 'sheets' && (
-            <div className="w-full py-1">
-              <div className="flex items-center justify-between px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
-                <span>Open Sheets ({openDocuments.length})</span>
-              </div>
-              <div className="max-h-60 overflow-y-auto overflow-x-hidden">
-                {openDocuments.map((session) => {
-                  const isActive = session.id === activeDocumentId;
-                  const sessionDoc = isActive ? doc : session.doc;
-                  const isDirty = isActive ? hasUnsavedChanges : session.hasUnsavedChanges;
-                  const pageCount = sessionDoc.pages.filter((p) => !p.isBackground).length || sessionDoc.pages.length;
-                  return (
-                    <div
-                      key={session.id}
-                      className={`flex w-full min-w-0 items-center gap-1.5 px-2 py-1 text-[11px] transition-colors ${
-                        isActive
-                          ? 'bg-[#E1ECFA] font-semibold text-[#2B579A]'
-                          : 'text-[#201F1E] hover:bg-[#F3F2F1]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          switchDocument(session.id);
-                          closePopover();
-                        }}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                        title={`Switch to ${sessionDoc.metadata.fileName}`}
-                      >
-                        <span className="min-w-0 flex-1 truncate">
-                          {sessionDoc.metadata.fileName}
-                          {isDirty ? ' *' : ''}
-                        </span>
-                        <span className="shrink-0 text-[9.5px] font-normal text-[#605E5C]">
-                          {pageCount}p
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          requestCloseDocument(session.id);
-                          closePopover();
-                        }}
-                        title={`Close ${sessionDoc.metadata.fileName}`}
-                        aria-label={`Close ${sessionDoc.metadata.fileName}`}
-                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-[12px] leading-none text-[#605E5C] hover:bg-[#FDE7E9] hover:text-[#A4262C]"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="mt-1 border-t border-[#E1DFDD] pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    newDocument('blank');
-                    closePopover();
-                  }}
-                  className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11px] text-[#2B579A] hover:bg-[#E1ECFA]"
-                >
-                  <FilePlus2 className="h-3.5 w-3.5" />
-                  <span>New Blank Sheet</span>
-                </button>
-              </div>
-            </div>
-          )}
-
           {popover.id === 'shapes' && (
             <div className="py-1">
               <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">

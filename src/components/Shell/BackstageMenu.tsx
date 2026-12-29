@@ -41,7 +41,7 @@ import {
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { SpreadsheetWritableFormat } from '@/types/sheets';
-import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
+import { SHELL_THEME_CLASSES } from '@/utils/shellTheme';
 import type { VDocumentMetadata, VShape } from '@/types/visio';
 import {
   ALL_OPEN_EXTENSIONS_STRING,
@@ -197,24 +197,16 @@ export function BackstageMenu() {
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
   const clearRememberedStencils = useEditorStore((s) => s.clearRememberedStencils);
   const stencils = useEditorStore((s) => s.stencils);
-  const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
   const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
   const activeSheetSession = openWorkbooks.find((w) => w.id === activeWorkbookId);
   const activeWorkbook = activeSheetSession?.workbook;
   const activeMode = useWorkspaceStore((s) => s.activeMode);
-  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
   const createNewSpreadsheet = useWorkspaceStore((s) => s.createNewSpreadsheet);
   const openAnyFileBytes = useWorkspaceStore((s) => s.openAnyFileBytes);
   const isSheetActive = hasOpenWorkbook && activeMode === 'sheet';
-  const shellTheme = resolveShellTheme({
-    hasOpenVisio: hasOpenDocument,
-    hasOpenWorkbook,
-    activeMode,
-    layoutMode,
-  });
-  const theme = SHELL_THEME_CLASSES[shellTheme];
+  const theme = SHELL_THEME_CLASSES.neutral;
 
   const [section, setSection] = useState<BackstageSection>('new');
   const [saveFormat, setSaveFormat] = useState<VsdxOutputFormat>('vsdx');
@@ -668,9 +660,9 @@ export function BackstageMenu() {
       aria-modal="true"
       aria-label="File Backstage Menu"
     >
-      {/* Left Sidebar: Neutral Dark Grey, Visio Blue, or Excel Green */}
+      {/* Left Sidebar: Always neutral dark grey */}
       <aside
-        className={`flex w-52 shrink-0 flex-col text-white transition-colors ${theme.barBg}`}
+        className={`flex w-52 shrink-0 flex-col text-white ${theme.barBg}`}
       >
         <div className="flex h-14 items-center px-3">
           <button
@@ -681,7 +673,7 @@ export function BackstageMenu() {
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <span className="ml-3 text-[13px] font-semibold tracking-wide">TDP Kit</span>
+          <span className="ml-2.5 text-[12px] leading-tight font-semibold tracking-wide">TDP Development Suite</span>
         </div>
 
         <nav className="mt-2 flex flex-1 flex-col">

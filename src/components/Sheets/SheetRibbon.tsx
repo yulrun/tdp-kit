@@ -16,6 +16,7 @@ import {
   LayoutPanelLeft,
   Merge,
   PaintBucket,
+  Paintbrush,
   PanelRight,
   Percent,
   Plus,
@@ -30,7 +31,6 @@ import {
   WrapText,
   ZoomIn,
 } from 'lucide-react';
-import { DownloadLatestButton } from '@/components/Shell/DownloadLatestButton';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -55,9 +55,9 @@ function RibbonGroup({
   children: ReactNode;
 }) {
   return (
-    <div className="flex h-full shrink-0 flex-col justify-between border-r border-[#E1DFDD] px-2.5">
-      <div className="flex flex-1 items-center gap-1">{children}</div>
-      <div className="mt-0.5 text-center text-[9.5px] leading-none text-[#605E5C]">
+    <div className="flex shrink-0 flex-col justify-between border-r border-[#D2D0CE] pr-1 last:border-r-0">
+      <div className="flex flex-1 items-center gap-0.5">{children}</div>
+      <div className="pt-0.5 text-center text-[10px] leading-none text-[#605E5C]">
         {label}
       </div>
     </div>
@@ -65,6 +65,45 @@ function RibbonGroup({
 }
 
 function RibbonLargeButton({
+  icon,
+  label,
+  active,
+  disabled,
+  compact,
+  title,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  active?: boolean;
+  disabled?: boolean;
+  compact?: boolean;
+  title?: string;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title ?? label}
+      onClick={onClick}
+      className={`flex flex-col items-center justify-center rounded border py-1 leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+        compact
+          ? 'h-[58px] min-w-[34px] px-0.5 text-[10px]'
+          : 'h-[58px] min-w-[44px] px-1.5 text-[10.5px]'
+      } ${
+        active
+          ? 'border-[#217346]/45 bg-[#D6EBDD] font-semibold text-[#185A36]'
+          : 'border-transparent text-[#201F1E] hover:bg-[#E7F2EB]'
+      }`}
+    >
+      {icon}
+      <span className="mt-1 whitespace-nowrap">{label}</span>
+    </button>
+  );
+}
+
+function RibbonMiniButton({
   icon,
   label,
   active,
@@ -85,14 +124,14 @@ function RibbonLargeButton({
       disabled={disabled}
       title={title ?? label}
       onClick={onClick}
-      className={`flex h-[56px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[3px] px-1.5 text-[10px] leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+      className={`flex items-center gap-1 rounded border px-1 py-0.5 text-[10px] leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
         active
-          ? 'bg-[#D6EBDD] font-semibold text-[#185A36] ring-1 ring-[#217346]/40'
-          : 'text-[#323130] hover:bg-[#E7F2EB]'
+          ? 'border-[#217346]/45 bg-[#D6EBDD] font-medium text-[#185A36]'
+          : 'border-transparent text-[#201F1E] hover:bg-[#E7F2EB]'
       }`}
     >
-      <span className="flex h-5 w-5 items-center justify-center">{icon}</span>
-      <span className="text-center whitespace-nowrap">{label}</span>
+      {icon}
+      <span className="whitespace-nowrap">{label}</span>
     </button>
   );
 }
@@ -203,7 +242,6 @@ export function SheetRibbon() {
         </div>
 
         <div className="ml-auto flex items-center gap-1.5">
-          <DownloadLatestButton />
           <button
             type="button"
             onClick={() => toggleViewOption('showRibbon')}
@@ -222,28 +260,35 @@ export function SheetRibbon() {
 
       {/* Ribbon Content (90px to match Visio Ribbon height exactly) */}
       {showRibbon && (
-        <div className="flex h-[90px] items-stretch overflow-x-auto overflow-y-hidden bg-[#F3F2F1] px-1.5 py-1">
+        <div className="flex h-[90px] items-stretch gap-1 overflow-x-auto overflow-y-hidden bg-[#F3F2F1] px-1.5 py-1">
           {activeRibbonTab === 'home' && (
             <>
               <RibbonGroup label="Clipboard">
                 <RibbonLargeButton
-                  icon={<ClipboardPaste className="h-5 w-5 text-[#217346]" />}
+                  icon={<ClipboardPaste className="h-[18px] w-[18px]" />}
                   label="Paste"
+                  compact
                   disabled
                   title="Paste (arrives in Stage 4 — MT4)"
                 />
-                <div className="flex flex-col gap-0.5">
-                  <RibbonSmallButton
-                    icon={<Scissors className="h-3.5 w-3.5" />}
+                <div className="flex flex-col justify-center gap-0.5">
+                  <RibbonMiniButton
+                    icon={<Scissors className="h-3 w-3" />}
                     label="Cut"
                     disabled
                     title="Cut (arrives in Stage 4 — MT4)"
                   />
-                  <RibbonSmallButton
-                    icon={<Copy className="h-3.5 w-3.5" />}
+                  <RibbonMiniButton
+                    icon={<Copy className="h-3 w-3" />}
                     label="Copy"
                     disabled
                     title="Copy (arrives in Stage 4 — MT4)"
+                  />
+                  <RibbonMiniButton
+                    icon={<Paintbrush className="h-3 w-3" />}
+                    label="Painter"
+                    disabled
+                    title="Format Painter (arrives in Stage 5 — MT5)"
                   />
                 </div>
               </RibbonGroup>

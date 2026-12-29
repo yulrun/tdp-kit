@@ -42,8 +42,8 @@ export function DownloadLatestButton() {
     <a
       href={DOWNLOAD_URL}
       title={title}
-      aria-label="Download latest TDP Kit"
-      className="mb-0.5 flex h-5 items-center gap-1 rounded bg-white/15 px-2 text-[11px] font-medium text-white no-underline transition-colors hover:bg-white/25"
+      aria-label="Download latest TDP Development Suite"
+      className="flex h-[22px] shrink-0 items-center gap-1 rounded bg-white/15 px-2 text-[11px] font-medium text-white no-underline transition-colors hover:bg-white/25"
     >
       <Download className="h-3 w-3 shrink-0" />
       <span>Download</span>

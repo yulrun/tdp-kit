@@ -8,12 +8,13 @@ import {
   Search,
   Undo2,
 } from 'lucide-react';
+import { DownloadLatestButton } from '@/components/Shell/DownloadLatestButton';
 import { triggerBrowserPrint } from '@/components/Shell/PrintSheetView';
 import { exportDocumentToPdf } from '@/core/formats/print/pdfExport';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
-import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
+import { SHELL_THEME_CLASSES } from '@/utils/shellTheme';
 import {
   deleteAutoSaveSnapshot,
   getAutoSaveSnapshotKey,
@@ -37,18 +38,10 @@ export function TitleBar() {
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
 
   const activeMode = useWorkspaceStore((s) => s.activeMode);
-  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
   const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
   const isSheetActive = hasOpenWorkbook && activeMode === 'sheet';
-  const shellTheme = resolveShellTheme({
-    hasOpenVisio: hasOpenDocument,
-    hasOpenWorkbook,
-    activeMode,
-    layoutMode,
-  });
-  const theme = SHELL_THEME_CLASSES[shellTheme];
   const hasAnyOpenDoc = hasOpenDocument || hasOpenWorkbook;
   const activeSheetSession = isSheetActive
     ? openWorkbooks.find((w) => w.id === activeWorkbookId)
@@ -346,14 +339,14 @@ export function TitleBar() {
 
   return (
     <header
-      className={`no-print flex h-8 shrink-0 items-center justify-between px-2 text-white select-none transition-colors ${theme.barBg}`}
+      className={`no-print flex h-8 shrink-0 items-center justify-between border-b border-white/25 px-2 text-white select-none ${SHELL_THEME_CLASSES.neutral.barBg}`}
     >
       {/* Left: Brand + Quick Access Toolbar */}
       <div className="flex items-center gap-1">
         <img
           src="/assets/icons/icon-64.png"
-          alt="TDP Kit"
-          title="TDP Kit"
+          alt="TDP Development Suite"
+          title="TDP Development Suite"
           width={20}
           height={20}
           draggable={false}
@@ -470,10 +463,10 @@ export function TitleBar() {
       <div className="flex min-w-0 items-center gap-2 text-[12px] font-normal tracking-wide text-white/95">
         <span className="truncate">
           {isSheetActive && activeWorkbook
-            ? `${activeWorkbook.metadata.fileName} — TDP Kit (Sheets)`
+            ? `${activeWorkbook.metadata.fileName} — TDP Development Suite (Sheets)`
             : hasOpenDocument
-              ? `${fileName} — TDP Kit`
-              : 'TDP Kit'}
+              ? `${fileName} — TDP Development Suite`
+              : 'TDP Development Suite'}
         </span>
         {isSheetActive && activeWorkbook?.metadata.legacyUpgradeRequired && (
           <button
@@ -499,8 +492,10 @@ export function TitleBar() {
         )}
       </div>
 
-      {/* Right: Office-style Quick Search */}
-      <div className={`relative flex items-center ${!hasAnyOpenDoc || isSheetActive ? 'opacity-45' : ''}`}>
+      {/* Right: Download button + Office-style Quick Search */}
+      <div className="flex shrink-0 items-center gap-2">
+        <DownloadLatestButton />
+        <div className={`relative flex items-center ${!hasAnyOpenDoc || isSheetActive ? 'opacity-45' : ''}`}>
         <div className="flex items-center gap-1.5 rounded bg-white/15 px-2 py-0.5 text-[11px] text-white/85 focus-within:bg-white focus-within:text-[#201F1E]">
           <Search className="h-3 w-3 shrink-0" />
           <input
@@ -563,6 +558,7 @@ export function TitleBar() {
             )}
           </div>
         )}
+        </div>
       </div>
     </header>
   );
