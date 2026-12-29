@@ -7,6 +7,7 @@ import type {
   SCell,
   SCellErrorCode,
   SCellStyle,
+  SDrawingShape,
   SWorkbook,
   SWorksheet,
   WorkbookSourceFormat,
@@ -47,6 +48,37 @@ function nextId(prefix: 'wb' | 'ws'): string {
 
 export function getBaseWorkbookTitle(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, '').trim() || fileName;
+}
+
+export function cloneDrawingShape(shape: SDrawingShape): SDrawingShape {
+  const anchor: SDrawingShape['anchor'] =
+    shape.anchor.type === 'twoCell'
+      ? {
+          ...shape.anchor,
+          from: { ...shape.anchor.from },
+          to: { ...shape.anchor.to },
+        }
+      : shape.anchor.type === 'oneCell'
+        ? {
+            ...shape.anchor,
+            from: { ...shape.anchor.from },
+          }
+        : { ...shape.anchor };
+
+  return {
+    ...shape,
+    anchor,
+    groupSubBox: shape.groupSubBox ? { ...shape.groupSubBox } : undefined,
+    adjustValues: shape.adjustValues ? { ...shape.adjustValues } : undefined,
+    stroke: shape.stroke
+      ? {
+          ...shape.stroke,
+          headEnd: shape.stroke.headEnd ? { ...shape.stroke.headEnd } : undefined,
+          tailEnd: shape.stroke.tailEnd ? { ...shape.stroke.tailEnd } : undefined,
+        }
+      : undefined,
+    fill: shape.fill ? { ...shape.fill } : undefined,
+  };
 }
 
 export function createEmptyWorksheet(
@@ -93,6 +125,9 @@ export function createEmptyWorksheet(
           ),
         }
       : undefined,
+    drawings: options?.drawings ? options.drawings.map(cloneDrawingShape) : undefined,
+    drawingPath: options?.drawingPath,
+    drawingRelId: options?.drawingRelId,
     xmlPath: options?.xmlPath,
     sheetId: options?.sheetId ?? sheetId,
     rId: options?.rId,
@@ -191,6 +226,9 @@ export function cloneWorksheet(ws: SWorksheet): SWorksheet {
           ),
         }
       : undefined,
+    drawings: ws.drawings ? ws.drawings.map(cloneDrawingShape) : undefined,
+    drawingPath: ws.drawingPath,
+    drawingRelId: ws.drawingRelId,
   };
 }
 
@@ -315,6 +353,18 @@ export function getWorksheetUsedBounds(ws: SWorksheet): WorksheetUsedBounds {
   for (const merge of ws.merges) {
     if (merge.endRow > maxRow) maxRow = merge.endRow;
     if (merge.endCol > maxCol) maxCol = merge.endCol;
+  }
+
+  for (const shape of ws.drawings ?? []) {
+    if (shape.anchor.type === 'twoCell') {
+      if (shape.anchor.from.row > maxRow) maxRow = shape.anchor.from.row;
+      if (shape.anchor.to.row > maxRow) maxRow = shape.anchor.to.row;
+      if (shape.anchor.from.col > maxCol) maxCol = shape.anchor.from.col;
+      if (shape.anchor.to.col > maxCol) maxCol = shape.anchor.to.col;
+    } else if (shape.anchor.type === 'oneCell') {
+      if (shape.anchor.from.row > maxRow) maxRow = shape.anchor.from.row;
+      if (shape.anchor.from.col > maxCol) maxCol = shape.anchor.from.col;
+    }
   }
 
   return { maxRow, maxCol, cellCount };

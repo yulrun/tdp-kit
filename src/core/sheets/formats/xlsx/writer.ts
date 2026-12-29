@@ -7,8 +7,10 @@
 
 import {
   OpcPackage,
+  getRelsPath,
   normalizePartPath,
   parseXml,
+  type OpcRelationship,
 } from '../../../formats/vsdx/opcPackage';
 import type {
   SCellBorderSide,
@@ -26,6 +28,7 @@ import {
   BUILTIN_NUM_FMTS,
   hexToArgb,
 } from './builtinFormats';
+import { buildWorksheetDrawingXml } from './drawingReader';
 
 const SPREADSHEETML_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const REL_ATTR_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -33,6 +36,7 @@ const REL_OFFICE_DOC = 'http://schemas.openxmlformats.org/officeDocument/2006/re
 const REL_WORKSHEET = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet';
 const REL_STYLES = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles';
 const REL_SHARED_STRINGS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings';
+const REL_DRAWING = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing';
 const REL_CORE_PROPS = 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties';
 const REL_VBA_PROJECT_RE = /vbaProject/i;
 
@@ -41,6 +45,7 @@ const CT_XLSM_MAIN = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml';
 const CT_WORKSHEET = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
 const CT_STYLES = 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml';
 const CT_SHARED_STRINGS = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml';
+const CT_DRAWING = 'application/vnd.openxmlformats-officedocument.drawing+xml';
 const CT_CORE_PROPS = 'application/vnd.openxmlformats-package.core-properties+xml';
 const CT_VBA_PROJECT = 'application/vnd.ms-office.vbaProject';
 
@@ -307,6 +312,7 @@ function buildWorksheetXml(
   ws: SWorksheet,
   ssBuilder: SharedStringBuilder,
   styleIdToXfIndex: Map<string, number>,
+  drawingRelId?: string,
 ): string {
   const parts: string[] = [
     `${XML_HEADER}\n<worksheet xmlns="${SPREADSHEETML_NS}" xmlns:r="${REL_ATTR_NS}">`,
@@ -502,6 +508,10 @@ function buildWorksheetXml(
     }
   }
 
+  if (drawingRelId) {
+    parts.push(`<drawing r:id="${escapeXml(drawingRelId)}"/>`);
+  }
+
   parts.push('</worksheet>');
   return parts.join('');
 }
@@ -617,6 +627,40 @@ export async function writeXlsxBytes(
   const { xml: stylesXml, styleIdToXfIndex } = buildStylesXml(workbook.styles);
   const ssBuilder = new SharedStringBuilder();
 
+  // Snapshot existing worksheet relationships before renumbering/overwriting sheetN.xml
+  const prevSheetRelsByPath = new Map<string, OpcRelationship[]>();
+  for (const oldPath of previousSheetPaths) {
+    prevSheetRelsByPath.set(oldPath, pkg.getRelationships(oldPath));
+  }
+
+  const isDrawingRel = (r: OpcRelationship): boolean =>
+    r.type.endsWith('/drawing') && !r.type.endsWith('/vmlDrawing');
+
+  const reservedDrawingPaths = new Set<string>();
+  for (const ws of workbook.sheets) {
+    if (ws.drawingPath) {
+      const norm = normalizePartPath(ws.drawingPath);
+      if (pkg.hasPart(norm)) {
+        reservedDrawingPaths.add(norm);
+      }
+    }
+  }
+  const usedDrawingParts = new Set<string>();
+  const allocDrawingPartPath = (): string => {
+    let n = 1;
+    while (true) {
+      const candidate = `xl/drawings/drawing${n}.xml`;
+      if (
+        !usedDrawingParts.has(candidate) &&
+        !reservedDrawingPaths.has(candidate) &&
+        !pkg.hasPart(candidate)
+      ) {
+        return candidate;
+      }
+      n += 1;
+    }
+  };
+
   // Write worksheets
   const writtenSheetPaths = new Set<string>();
   const sheetEntriesXml: string[] = [];
@@ -637,8 +681,78 @@ export async function writeXlsxBytes(
     const rId = allocWbRelId();
     keptWbRels.push({ id: rId, type: REL_WORKSHEET, target: relTarget });
 
-    const wsXml = buildWorksheetXml(ws, ssBuilder, styleIdToXfIndex);
+    // Preserve / clone / serialize worksheet DrawingML relationship & part
+    const sourceRels = ws.xmlPath ? prevSheetRelsByPath.get(normalizePartPath(ws.xmlPath)) : undefined;
+    let nextSheetRels: OpcRelationship[] = sourceRels ? sourceRels.map((r) => ({ ...r })) : [];
+
+    const allocSheetRelId = (): string => {
+      const used = new Set(nextSheetRels.map((r) => r.id));
+      let n = 1;
+      while (used.has(`rId${n}`)) n += 1;
+      return `rId${n}`;
+    };
+
+    const normExistingDrawPath = ws.drawingPath ? normalizePartPath(ws.drawingPath) : undefined;
+    let drawingRelId: string | undefined;
+
+    if (
+      normExistingDrawPath &&
+      pkg.hasPart(normExistingDrawPath) &&
+      !usedDrawingParts.has(normExistingDrawPath) &&
+      !(ws.drawings && ws.drawings.length === 0)
+    ) {
+      // Case A: preserve untouched drawing part directly
+      usedDrawingParts.add(normExistingDrawPath);
+      const expectedTarget = `../${normExistingDrawPath.replace(/^xl\//, '')}`;
+      const existingDrawRel = nextSheetRels.find(isDrawingRel);
+      if (existingDrawRel) {
+        drawingRelId = existingDrawRel.id;
+        existingDrawRel.target = expectedTarget;
+        // Keep only the single matched drawing relationship
+        nextSheetRels = nextSheetRels.filter((r) => !isDrawingRel(r) || r === existingDrawRel);
+      } else {
+        nextSheetRels = nextSheetRels.filter((r) => !isDrawingRel(r));
+        drawingRelId = allocSheetRelId();
+        nextSheetRels.push({ id: drawingRelId, type: REL_DRAWING, target: expectedTarget });
+      }
+    } else if (ws.drawings && ws.drawings.length > 0) {
+      // Case B: duplicated sheet whose drawing part was already claimed, or newly created drawings
+      nextSheetRels = nextSheetRels.filter((r) => !isDrawingRel(r));
+      const newDrawingPath = allocDrawingPartPath();
+      usedDrawingParts.add(newDrawingPath);
+
+      const rawExisting = normExistingDrawPath && pkg.hasPart(normExistingDrawPath)
+        ? pkg.getBinary(normExistingDrawPath)
+        : null;
+      if (rawExisting) {
+        pkg.setBinary(newDrawingPath, rawExisting, CT_DRAWING);
+      } else {
+        const drawingXml = buildWorksheetDrawingXml(ws.drawings);
+        pkg.setXml(newDrawingPath, parseXml(drawingXml), CT_DRAWING);
+      }
+
+      drawingRelId = allocSheetRelId();
+      nextSheetRels.push({
+        id: drawingRelId,
+        type: REL_DRAWING,
+        target: `../${newDrawingPath.replace(/^xl\//, '')}`,
+      });
+    } else {
+      // Case C: no drawings and no preserved drawing part
+      nextSheetRels = nextSheetRels.filter((r) => !isDrawingRel(r));
+    }
+
+    const wsXml = buildWorksheetXml(ws, ssBuilder, styleIdToXfIndex, drawingRelId);
     pkg.setXml(partPath, parseXml(wsXml), CT_WORKSHEET);
+
+    if (nextSheetRels.length > 0) {
+      pkg.setRelationships(partPath, nextSheetRels);
+    } else {
+      const relsPath = getRelsPath(partPath);
+      if (pkg.hasPart(relsPath)) {
+        pkg.deletePart(relsPath);
+      }
+    }
 
     const stateAttr = ws.hidden ? ' state="hidden"' : '';
     sheetEntriesXml.push(
@@ -646,10 +760,14 @@ export async function writeXlsxBytes(
     );
   });
 
-  // Delete orphaned worksheet XML parts if workbook lost sheets
+  // Delete orphaned worksheet XML parts (and their .rels) if workbook lost sheets
   for (const oldPath of previousSheetPaths) {
     if (!writtenSheetPaths.has(oldPath)) {
       pkg.deletePart(oldPath);
+      const oldRelsPath = getRelsPath(oldPath);
+      if (pkg.hasPart(oldRelsPath)) {
+        pkg.deletePart(oldRelsPath);
+      }
     }
   }
 

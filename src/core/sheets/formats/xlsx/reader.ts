@@ -47,9 +47,11 @@ import {
   getBuiltinNumFmt,
   normalizeArgbToHex,
 } from './builtinFormats';
+import { parseWorksheetDrawing } from './drawingReader';
 
 const REL_OFFICE_DOC_SUFFIX = '/officeDocument';
 const REL_HYPERLINK_SUFFIX = '/hyperlink';
+const REL_DRAWING_SUFFIX = '/drawing';
 const REL_RID_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
 const MACRO_CONTENT_TYPE_RE = /macroEnabled/i;
@@ -826,7 +828,59 @@ function parseWorksheet(
   }
 
   // Keep external hyperlink relationship lookup warning-free
-  void pkg.getRelationships(sheetPartPath).filter((r) => r.type.endsWith(REL_HYPERLINK_SUFFIX));
+  const sheetRels = pkg.getRelationships(sheetPartPath);
+  void sheetRels.filter((r) => r.type.endsWith(REL_HYPERLINK_SUFFIX));
+
+  // Discover worksheet drawings from BOTH explicit <drawing r:id="..."/> elements
+  // AND worksheet .rels relationships ending in "/drawing" (excludes "/vmlDrawing").
+  // Some archives (e.g., previously re-saved templates.xlsx) omit <drawing> in sheet XML
+  // while keeping the /drawing relationship and xl/drawings/drawing*.xml part intact.
+  const drawingCandidates: Array<{ path: string; relId?: string }> = [];
+  const seenDrawingPaths = new Set<string>();
+  const addDrawingCandidate = (rawTarget: string | undefined, relId?: string) => {
+    if (!rawTarget) return;
+    const normalized = normalizePartPath(rawTarget);
+    if (seenDrawingPaths.has(normalized)) return;
+    seenDrawingPaths.add(normalized);
+    drawingCandidates.push({ path: normalized, relId });
+  };
+
+  for (const drawEl of childElements(root, 'drawing')) {
+    const drawRelId = getRelId(drawEl) ?? undefined;
+    const drawTarget = drawRelId
+      ? pkg.resolveRelationshipTarget(sheetPartPath, drawRelId)
+      : undefined;
+    addDrawingCandidate(drawTarget, drawRelId);
+  }
+  for (const rel of sheetRels) {
+    if (rel.type.endsWith(REL_DRAWING_SUFFIX)) {
+      const drawTarget = pkg.resolveRelationshipTarget(sheetPartPath, rel.id);
+      addDrawingCandidate(drawTarget, rel.id);
+    }
+  }
+
+  const parsedDrawings = [];
+  for (const cand of drawingCandidates) {
+    if (!pkg.hasPart(cand.path)) continue;
+    if (!ws.drawingPath) {
+      ws.drawingPath = cand.path;
+      ws.drawingRelId = cand.relId;
+    }
+    const shapes = parseWorksheetDrawing(pkg, cand.path, themeColors, warnings);
+    for (const shape of shapes) {
+      parsedDrawings.push(shape);
+      if (shape.anchor.type === 'twoCell') {
+        maxRow = Math.max(maxRow, shape.anchor.from.row + 1, shape.anchor.to.row + 1);
+        maxCol = Math.max(maxCol, shape.anchor.from.col + 1, shape.anchor.to.col + 1);
+      } else if (shape.anchor.type === 'oneCell') {
+        maxRow = Math.max(maxRow, shape.anchor.from.row + 1);
+        maxCol = Math.max(maxCol, shape.anchor.from.col + 1);
+      }
+    }
+  }
+  if (parsedDrawings.length > 0) {
+    ws.drawings = parsedDrawings;
+  }
 
   ws.rowCount = Math.max(100, maxRow);
   ws.colCount = Math.max(26, maxCol);

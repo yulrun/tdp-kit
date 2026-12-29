@@ -27,6 +27,11 @@ import {
 import type { SheetClipboardPayload } from '@/core/sheets/clipboard';
 import { evaluateWorksheetConditionalFormatting } from '@/core/sheets/conditionalFormatting';
 import {
+  computeQuadrantDrawingLayout,
+  type DrawingMarkerDef,
+  type QuadrantDrawingLayout,
+} from '@/core/sheets/drawingLayout';
+import {
   computeAutoFillDownTarget,
   computeJumpTarget,
 } from '@/core/sheets/fillSeries';
@@ -41,7 +46,10 @@ import {
   buildAxisLayout,
   buildMergeLookup,
   COL_HEADER_HEIGHT_PX,
+  colWidthUnitsToPx,
   computeVirtualDimensions,
+  DEFAULT_COL_WIDTH_CHARS,
+  DEFAULT_ROW_HEIGHT_PT,
   expandRangeForMerges,
   findVisibleRange,
   getColWidthPx,
@@ -55,6 +63,7 @@ import {
   pxToRowHeightPt,
   resolveCellToMergeOrigin,
   ROW_HEADER_WIDTH_PX,
+  rowHeightPtToPx,
   stepSelectionCell,
 } from '@/core/sheets/gridGeometry';
 import { formatCellValueWithStyle } from '@/core/sheets/numberFormat';
@@ -530,6 +539,103 @@ export function SheetGrid({
           })
         : null,
     [worksheet, workbook.styles, rowLayout.offsets, colLayout.offsets, rowCount, colCount, visRows.start, visRows.end, frozenRows, frozenCols, zoom, mergeLookup],
+  );
+
+  const defaultRowHeightPx = useMemo(
+    () => rowHeightPtToPx(worksheet.defaultRowHeight ?? DEFAULT_ROW_HEIGHT_PT, 1),
+    [worksheet.defaultRowHeight],
+  );
+  const defaultColWidthPx = useMemo(
+    () => colWidthUnitsToPx(worksheet.defaultColWidth ?? DEFAULT_COL_WIDTH_CHARS, 1),
+    [worksheet.defaultColWidth],
+  );
+
+  const mainDrawingLayout = useMemo(
+    () =>
+      worksheet.drawings?.length
+        ? computeQuadrantDrawingLayout({
+            worksheet,
+            rowOffsets: rowLayout.offsets,
+            colOffsets: colLayout.offsets,
+            rowCount,
+            colCount,
+            defaultRowHeightPx,
+            defaultColWidthPx,
+            startRow: visRows.start,
+            endRow: visRows.end,
+            startCol: visCols.start,
+            endCol: visCols.end,
+            zoom,
+            quadrantId: 'main',
+          })
+        : null,
+    [worksheet, rowLayout.offsets, colLayout.offsets, rowCount, colCount, defaultRowHeightPx, defaultColWidthPx, visRows.start, visRows.end, visCols.start, visCols.end, zoom],
+  );
+
+  const topDrawingLayout = useMemo(
+    () =>
+      frozenRows > 0 && worksheet.drawings?.length
+        ? computeQuadrantDrawingLayout({
+            worksheet,
+            rowOffsets: rowLayout.offsets,
+            colOffsets: colLayout.offsets,
+            rowCount,
+            colCount,
+            defaultRowHeightPx,
+            defaultColWidthPx,
+            startRow: 0,
+            endRow: frozenRows - 1,
+            startCol: visCols.start,
+            endCol: visCols.end,
+            zoom,
+            quadrantId: 'top',
+          })
+        : null,
+    [worksheet, rowLayout.offsets, colLayout.offsets, rowCount, colCount, defaultRowHeightPx, defaultColWidthPx, frozenRows, visCols.start, visCols.end, zoom],
+  );
+
+  const topLeftDrawingLayout = useMemo(
+    () =>
+      frozenRows > 0 && frozenCols > 0 && worksheet.drawings?.length
+        ? computeQuadrantDrawingLayout({
+            worksheet,
+            rowOffsets: rowLayout.offsets,
+            colOffsets: colLayout.offsets,
+            rowCount,
+            colCount,
+            defaultRowHeightPx,
+            defaultColWidthPx,
+            startRow: 0,
+            endRow: frozenRows - 1,
+            startCol: 0,
+            endCol: frozenCols - 1,
+            zoom,
+            quadrantId: 'topLeft',
+          })
+        : null,
+    [worksheet, rowLayout.offsets, colLayout.offsets, rowCount, colCount, defaultRowHeightPx, defaultColWidthPx, frozenRows, frozenCols, zoom],
+  );
+
+  const leftDrawingLayout = useMemo(
+    () =>
+      frozenCols > 0 && worksheet.drawings?.length
+        ? computeQuadrantDrawingLayout({
+            worksheet,
+            rowOffsets: rowLayout.offsets,
+            colOffsets: colLayout.offsets,
+            rowCount,
+            colCount,
+            defaultRowHeightPx,
+            defaultColWidthPx,
+            startRow: visRows.start,
+            endRow: visRows.end,
+            startCol: 0,
+            endCol: frozenCols - 1,
+            zoom,
+            quadrantId: 'left',
+          })
+        : null,
+    [worksheet, rowLayout.offsets, colLayout.offsets, rowCount, colCount, defaultRowHeightPx, defaultColWidthPx, visRows.start, visRows.end, frozenCols, zoom],
   );
 
   const scrollToCell = useCallback(
@@ -1760,6 +1866,160 @@ export function SheetGrid({
     );
   };
 
+  const renderDrawingMarker = (m: DrawingMarkerDef) => {
+    const w = m.widthPx;
+    const l = m.lengthPx;
+    return (
+      <marker
+        key={m.id}
+        id={m.id}
+        markerUnits="userSpaceOnUse"
+        markerWidth={l}
+        markerHeight={w}
+        refX={m.type === 'diamond' || m.type === 'oval' ? l / 2 : l}
+        refY={w / 2}
+        orient={m.orient}
+      >
+        {m.type === 'oval' ? (
+          <ellipse cx={l / 2} cy={w / 2} rx={l / 2} ry={w / 2} fill={m.color} fillOpacity={m.opacity} />
+        ) : m.type === 'diamond' ? (
+          <path d={`M 0 ${w / 2} L ${l / 2} 0 L ${l} ${w / 2} L ${l / 2} ${w} Z`} fill={m.color} fillOpacity={m.opacity} />
+        ) : m.type === 'stealth' ? (
+          <path d={`M 0 0 L ${l} ${w / 2} L 0 ${w} L ${l * 0.25} ${w / 2} Z`} fill={m.color} fillOpacity={m.opacity} />
+        ) : m.type === 'arrow' ? (
+          <path
+            d={`M 0 0 L ${l} ${w / 2} L 0 ${w}`}
+            fill="none"
+            stroke={m.color}
+            strokeOpacity={m.opacity}
+            strokeWidth={Math.max(1, Math.min(w, l) * 0.2)}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : (
+          <path d={`M 0 0 L ${l} ${w / 2} L 0 ${w} Z`} fill={m.color} fillOpacity={m.opacity} />
+        )}
+      </marker>
+    );
+  };
+
+  const renderDrawingLayer = (
+    layout: QuadrantDrawingLayout | null,
+    originTop: number,
+    originLeft: number,
+    quadrantId: string,
+    clipToBox: boolean,
+  ) => {
+    if (!layout || layout.shapes.length === 0 || layout.svgBox.width <= 0 || layout.svgBox.height <= 0) {
+      return null;
+    }
+    const { svgBox, markers, shapes } = layout;
+    return (
+      <svg
+        data-testid={`sheet-drawings-${quadrantId}`}
+        aria-hidden="true"
+        className="pointer-events-none absolute"
+        viewBox={`${svgBox.left} ${svgBox.top} ${svgBox.width} ${svgBox.height}`}
+        style={{
+          top: originTop + svgBox.top,
+          left: originLeft + svgBox.left,
+          width: svgBox.width,
+          height: svgBox.height,
+          zIndex: 6,
+          overflow: clipToBox ? 'hidden' : 'visible',
+        }}
+      >
+        {markers.length > 0 && <defs>{markers.map(renderDrawingMarker)}</defs>}
+        {shapes.map((s) => (
+          <g key={s.id} data-shape-id={s.id} data-shape-name={s.name}>
+            {s.element === 'line' ? (
+              <line
+                x1={s.x1}
+                y1={s.y1}
+                x2={s.x2}
+                y2={s.y2}
+                stroke={s.stroke}
+                strokeWidth={s.strokeWidth}
+                strokeOpacity={s.strokeOpacity}
+                strokeDasharray={s.strokeDasharray}
+                strokeLinecap={s.strokeLinecap}
+                strokeLinejoin={s.strokeLinejoin}
+                fill="none"
+                markerStart={s.markerStart}
+                markerEnd={s.markerEnd}
+                transform={s.transform}
+              />
+            ) : s.element === 'rect' ? (
+              <rect
+                x={s.x}
+                y={s.y}
+                width={s.width}
+                height={s.height}
+                rx={s.rx}
+                ry={s.ry}
+                stroke={s.stroke}
+                strokeWidth={s.strokeWidth}
+                strokeOpacity={s.strokeOpacity}
+                strokeDasharray={s.strokeDasharray}
+                strokeLinecap={s.strokeLinecap}
+                strokeLinejoin={s.strokeLinejoin}
+                fill={s.fill}
+                fillOpacity={s.fillOpacity}
+                transform={s.transform}
+              />
+            ) : s.element === 'ellipse' ? (
+              <ellipse
+                cx={s.cx}
+                cy={s.cy}
+                rx={s.rx}
+                ry={s.ry}
+                stroke={s.stroke}
+                strokeWidth={s.strokeWidth}
+                strokeOpacity={s.strokeOpacity}
+                strokeDasharray={s.strokeDasharray}
+                fill={s.fill}
+                fillOpacity={s.fillOpacity}
+                transform={s.transform}
+              />
+            ) : (
+              <path
+                d={s.d}
+                stroke={s.stroke}
+                strokeWidth={s.strokeWidth}
+                strokeOpacity={s.strokeOpacity}
+                strokeDasharray={s.strokeDasharray}
+                strokeLinecap={s.strokeLinecap}
+                strokeLinejoin={s.strokeLinejoin}
+                fill={s.fill}
+                fillOpacity={s.fillOpacity}
+                markerStart={s.markerStart}
+                markerEnd={s.markerEnd}
+                transform={s.transform}
+              />
+            )}
+            {s.text && (
+              <text
+                x={s.text.x}
+                y={s.text.y}
+                fill={s.text.color}
+                fontSize={s.text.fontSizePx}
+                fontFamily={s.text.fontFamily}
+                textAnchor={s.text.textAnchor}
+                transform={s.text.transform}
+              >
+                {s.text.lines.map((line, li) => (
+                  <tspan key={li} x={s.text!.x} dy={li === 0 ? 0 : s.text!.lineHeightPx}>
+                    {line}
+                  </tspan>
+                ))}
+              </text>
+            )}
+          </g>
+        ))}
+      </svg>
+    );
+  };
+
   const renderRangeHighlightBox = (
     range: SRangeRef,
     originTop: number,
@@ -2263,6 +2523,7 @@ export function SheetGrid({
                 ),
               )}
             {renderBorderLayer(mainBorderLayout, colHeaderH, rowHeaderW, 'main')}
+            {renderDrawingLayer(mainDrawingLayout, colHeaderH, rowHeaderW, 'main', false)}
             {renderOverlays(colHeaderH, rowHeaderW, activeInMain || (!activeInTop && !activeInLeft && !activeInTopLeft))}
           </div>
 
@@ -2309,6 +2570,7 @@ export function SheetGrid({
                     ),
                   )}
               {frozenRows > 0 && renderBorderLayer(topBorderLayout, colHeaderH, rowHeaderW, 'top')}
+              {frozenRows > 0 && renderDrawingLayer(topDrawingLayout, colHeaderH, rowHeaderW, 'top', true)}
               {frozenRows > 0 && renderOverlays(colHeaderH, rowHeaderW, activeInTop)}
               {frozenRows > 0 && (
                 <div
@@ -2377,6 +2639,9 @@ export function SheetGrid({
                 renderBorderLayer(topLeftBorderLayout, colHeaderH, rowHeaderW, 'topLeft')}
               {frozenRows > 0 &&
                 frozenCols > 0 &&
+                renderDrawingLayer(topLeftDrawingLayout, colHeaderH, rowHeaderW, 'topLeft', true)}
+              {frozenRows > 0 &&
+                frozenCols > 0 &&
                 renderOverlays(colHeaderH, rowHeaderW, activeInTopLeft)}
               {frozenRows > 0 && (
                 <div
@@ -2434,6 +2699,7 @@ export function SheetGrid({
                   ),
                 )}
             {frozenCols > 0 && renderBorderLayer(leftBorderLayout, -frozenH, rowHeaderW, 'left')}
+            {frozenCols > 0 && renderDrawingLayer(leftDrawingLayout, -frozenH, rowHeaderW, 'left', true)}
             {frozenCols > 0 && renderOverlays(-frozenH, rowHeaderW, activeInLeft)}
             {frozenCols > 0 && (
               <div

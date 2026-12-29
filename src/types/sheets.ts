@@ -220,6 +220,98 @@ export interface SWorkbookMetadata {
   legacyUpgradeRequired?: boolean;
 }
 
+export interface SDrawingCellPoint {
+  col: number; // 0-based
+  colOffEmu: number; // EMUs (9525 = 1px @ 96 DPI)
+  row: number; // 0-based
+  rowOffEmu: number; // EMUs
+}
+
+export type SDrawingAnchor =
+  | {
+      type: 'twoCell';
+      from: SDrawingCellPoint;
+      to: SDrawingCellPoint;
+      editAs?: 'twoCell' | 'oneCell' | 'absolute';
+    }
+  | {
+      type: 'oneCell';
+      from: SDrawingCellPoint;
+      widthEmu: number;
+      heightEmu: number;
+    }
+  | {
+      type: 'absolute';
+      xEmu: number;
+      yEmu: number;
+      widthEmu: number;
+      heightEmu: number;
+    };
+
+export type SDrawingDashStyle =
+  | 'solid'
+  | 'sysDot'
+  | 'sysDash'
+  | 'dash'
+  | 'dashDot'
+  | 'lgDash'
+  | 'lgDashDot'
+  | 'lgDashDotDot'
+  | 'dot';
+
+export interface SDrawingArrowEnd {
+  type: 'none' | 'triangle' | 'stealth' | 'diamond' | 'oval' | 'arrow';
+  width?: 'sm' | 'med' | 'lg';
+  length?: 'sm' | 'med' | 'lg';
+}
+
+export interface SDrawingStroke {
+  color?: string; // #RRGGBB
+  opacity?: number; // 0..1
+  widthEmu?: number; // EMUs (9525 = 1px @ 96 DPI)
+  dash?: SDrawingDashStyle;
+  cap?: 'flat' | 'rnd' | 'sq';
+  join?: 'round' | 'bevel' | 'miter';
+  headEnd?: SDrawingArrowEnd;
+  tailEnd?: SDrawingArrowEnd;
+  noLine?: boolean;
+}
+
+export interface SDrawingFill {
+  type: 'none' | 'solid';
+  color?: string; // #RRGGBB
+  opacity?: number; // 0..1
+}
+
+export interface SDrawingGroupSubBox {
+  u0: number; // normalized [0..1] within group anchor
+  v0: number;
+  u1: number;
+  v1: number;
+}
+
+export interface SDrawingShape {
+  id: string;
+  name?: string;
+  kind: 'shape' | 'connector';
+  preset: string; // e.g. 'line', 'straightConnector1', 'rect', 'ellipse', ...
+  anchor: SDrawingAnchor;
+  groupSubBox?: SDrawingGroupSubBox;
+  flipH?: boolean;
+  flipV?: boolean;
+  rotationDeg?: number;
+  adjustValues?: Record<string, number>;
+  stroke?: SDrawingStroke;
+  fill?: SDrawingFill;
+  text?: string;
+  textColor?: string;
+  fontSizePt?: number;
+  fontFamily?: string;
+  textAlign?: 'left' | 'center' | 'right';
+  verticalAlign?: 'top' | 'middle' | 'bottom';
+  hidden?: boolean;
+}
+
 export interface SWorksheet {
   id: string;
   name: string;
@@ -239,6 +331,9 @@ export interface SWorksheet {
   printSetup?: SPrintSetup;
   conditionalFormats?: SConditionalFormatRule[];
   autoFilter?: SAutoFilterState;
+  drawings?: SDrawingShape[];
+  drawingPath?: string;
+  drawingRelId?: string;
   xmlPath?: string;
   sheetId?: number;
   rId?: string;
