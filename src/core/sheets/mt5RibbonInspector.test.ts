@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { cellKey } from '@/core/sheets/cellAddress';
 import { evaluateWorksheetConditionalFormatting } from '@/core/sheets/conditionalFormatting';
+import { readXlsxBytes } from '@/core/sheets/formats/xlsx/reader';
+import { writeXlsxBytes } from '@/core/sheets/formats/xlsx/writer';
 import { traceCellDependents, traceCellPrecedents } from '@/core/sheets/formula/audit';
 import { computeSelectionStats } from '@/core/sheets/selectionStats';
 import {
@@ -20,7 +22,9 @@ import {
   computeRangeBorderPatches,
   computeUnmergeRangeUpdate,
   detectAutoSumRange,
+  formatBorderSideCss,
   mergeCellStyle,
+  resolveBorderSide,
   resolveFreezePanesTarget,
 } from '@/core/sheets/styleUtils';
 import { createEmptyWorkbook } from '@/core/sheets/workbookFactory';
@@ -583,5 +587,201 @@ describe('useSheetStore MT5 end-to-end actions', () => {
     expect(getWs().merges).toHaveLength(1);
     store.unmergeSelection();
     expect(getWs().merges).toHaveLength(0);
+  });
+});
+
+describe('MT5 polish: border pen options, manual dimensions, and XLSX round-trip', () => {
+  beforeEach(() => {
+    useSheetStore.getState().resetStore();
+  });
+
+  it('resolveBorderSide and formatBorderSideCss handle all styles, weights, and colors', () => {
+    expect(formatBorderSideCss(undefined)).toBeUndefined();
+
+    expect(resolveBorderSide('solid', 'thin', '#112233')).toEqual({
+      style: 'thin',
+      weight: 'thin',
+      color: '#112233',
+    });
+    expect(resolveBorderSide('solid', 'medium', '#112233')).toEqual({
+      style: 'medium',
+      weight: 'medium',
+      color: '#112233',
+    });
+    expect(resolveBorderSide('solid', 'thick', '#112233')).toEqual({
+      style: 'thick',
+      weight: 'thick',
+      color: '#112233',
+    });
+    expect(resolveBorderSide('dashed', 'medium', '#C00000')).toEqual({
+      style: 'dashed',
+      weight: 'medium',
+      color: '#C00000',
+    });
+    expect(resolveBorderSide('dotted', 'thick', '#0070C0')).toEqual({
+      style: 'dotted',
+      weight: 'thick',
+      color: '#0070C0',
+    });
+    expect(resolveBorderSide('double', 'thin', '#217346')).toEqual({
+      style: 'double',
+      weight: 'thin',
+      color: '#217346',
+    });
+
+    expect(formatBorderSideCss(resolveBorderSide('solid', 'thin', '#112233'))).toBe('1px solid #112233');
+    expect(formatBorderSideCss(resolveBorderSide('solid', 'medium', '#112233'))).toBe('2px solid #112233');
+    expect(formatBorderSideCss(resolveBorderSide('solid', 'thick', '#112233'))).toBe('3px solid #112233');
+    expect(formatBorderSideCss(resolveBorderSide('dashed', 'thin', '#C00000'))).toBe('1px dashed #C00000');
+    expect(formatBorderSideCss(resolveBorderSide('dashed', 'medium', '#C00000'))).toBe('2px dashed #C00000');
+    expect(formatBorderSideCss(resolveBorderSide('dashed', 'thick', '#C00000'))).toBe('3px dashed #C00000');
+    expect(formatBorderSideCss(resolveBorderSide('dotted', 'thin', '#0070C0'))).toBe('1px dotted #0070C0');
+    expect(formatBorderSideCss(resolveBorderSide('dotted', 'medium', '#0070C0'))).toBe('2px dotted #0070C0');
+    expect(formatBorderSideCss(resolveBorderSide('dotted', 'thick', '#0070C0'))).toBe('3px dotted #0070C0');
+    expect(formatBorderSideCss(resolveBorderSide('double', 'thin', '#217346'))).toBe('3px double #217346');
+    expect(formatBorderSideCss(resolveBorderSide('double', 'medium', '#217346'))).toBe('4px double #217346');
+    expect(formatBorderSideCss(resolveBorderSide('double', 'thick', '#217346'))).toBe('5px double #217346');
+  });
+
+  it('computeRangeBorderPatches supports BorderApplyOptions, inside preset, and thickOutside override', () => {
+    const range2x2 = { startRow: 1, startCol: 1, endRow: 2, endCol: 2 };
+    const allCustom = computeRangeBorderPatches(range2x2, 'all', {
+      color: '#C00000',
+      lineStyle: 'dashed',
+      weight: 'thick',
+    });
+    expect(allCustom.get('1:1')?.top).toEqual({
+      style: 'dashed',
+      weight: 'thick',
+      color: '#C00000',
+    });
+
+    const inside = computeRangeBorderPatches(range2x2, 'inside', {
+      color: '#2B579A',
+      lineStyle: 'dotted',
+      weight: 'medium',
+    });
+    expect(inside.get('1:1')?.top).toBeUndefined();
+    expect(inside.get('1:1')?.left).toBeUndefined();
+    expect(inside.get('1:1')?.right).toEqual({
+      style: 'dotted',
+      weight: 'medium',
+      color: '#2B579A',
+    });
+    expect(inside.get('1:1')?.bottom).toEqual({
+      style: 'dotted',
+      weight: 'medium',
+      color: '#2B579A',
+    });
+    expect(inside.get('2:2')?.top).toEqual({
+      style: 'dotted',
+      weight: 'medium',
+      color: '#2B579A',
+    });
+    expect(inside.get('2:2')?.left).toEqual({
+      style: 'dotted',
+      weight: 'medium',
+      color: '#2B579A',
+    });
+    expect(inside.get('2:2')?.bottom).toBeUndefined();
+    expect(inside.get('2:2')?.right).toBeUndefined();
+
+    // 1x1 range has no inside borders
+    const inside1x1 = computeRangeBorderPatches(
+      { startRow: 0, startCol: 0, endRow: 0, endCol: 0 },
+      'inside',
+      { color: '#000000', lineStyle: 'solid', weight: 'thin' },
+    );
+    expect(inside1x1.size).toBe(0);
+
+    // thickOutside honors custom lineStyle and color (upgrading thin -> medium)
+    const thickDashed = computeRangeBorderPatches(range2x2, 'thickOutside', {
+      color: '#7030A0',
+      lineStyle: 'dashed',
+      weight: 'thin',
+    });
+    expect(thickDashed.get('1:1')?.top).toEqual({
+      style: 'dashed',
+      weight: 'medium',
+      color: '#7030A0',
+    });
+  });
+
+  it('persists border pen state and applies manual row height / col width with reset and undo/redo', () => {
+    const store = useSheetStore.getState();
+    store.newWorkbook('PolishTest.xlsx');
+    const getWb = () => useSheetStore.getState().openWorkbooks[0].workbook;
+    const getWs = () => getWb().sheets[0];
+
+    store.setBorderColor('#C00000');
+    store.setBorderLineStyle('dashed');
+    store.setBorderWeight('medium');
+    expect(useSheetStore.getState().borderColor).toBe('#C00000');
+    expect(useSheetStore.getState().borderLineStyle).toBe('dashed');
+    expect(useSheetStore.getState().borderWeight).toBe('medium');
+
+    store.setSelection({ row: 0, col: 0 }, { startRow: 0, startCol: 0, endRow: 1, endCol: 1 });
+    store.applyBorderPreset('outside');
+    const styleId = getWs().cells[cellKey(0, 0)]?.styleId;
+    expect(styleId).toBeDefined();
+    expect(getWb().styles[styleId!]?.borders?.top).toEqual({
+      style: 'dashed',
+      weight: 'medium',
+      color: '#C00000',
+    });
+
+    // Explicit row height + reset + undo/redo
+    store.setRowHeight([0, 1], 36);
+    expect(getWs().rowMeta[0]?.height).toBe(36);
+    expect(getWs().rowMeta[1]?.height).toBe(36);
+
+    store.setRowHeight([0, 1], undefined);
+    expect(getWs().rowMeta[0]?.height).toBeUndefined();
+    expect(getWs().rowMeta[1]?.height).toBeUndefined();
+
+    store.undo();
+    expect(getWs().rowMeta[0]?.height).toBe(36);
+    store.redo();
+    expect(getWs().rowMeta[0]?.height).toBeUndefined();
+
+    // Explicit col width + reset + undo/redo
+    store.setColWidth([0, 2], 24.5);
+    expect(getWs().colMeta[0]?.width).toBe(24.5);
+    expect(getWs().colMeta[2]?.width).toBe(24.5);
+
+    store.setColWidth([0, 2], undefined);
+    expect(getWs().colMeta[0]?.width).toBeUndefined();
+    expect(getWs().colMeta[2]?.width).toBeUndefined();
+
+    store.undo();
+    expect(getWs().colMeta[0]?.width).toBe(24.5);
+    store.redo();
+    expect(getWs().colMeta[0]?.width).toBeUndefined();
+  });
+
+  it('round-trips mediumDashed border via writeXlsxBytes and readXlsxBytes', async () => {
+    const wb = makeWb();
+    wb.styles.s1 = {
+      id: 's1',
+      borders: {
+        top: { style: 'dashed', weight: 'medium', color: '#C00000' },
+        bottom: { style: 'dashed', weight: 'medium', color: '#C00000' },
+      },
+    };
+    wb.sheets[0].cells[cellKey(0, 0)] = {
+      value: 'Dashed',
+      type: 'string',
+      styleId: 's1',
+    };
+
+    const bytes = await writeXlsxBytes(wb);
+    const parsed = await readXlsxBytes(bytes, 'BorderRoundTrip.xlsx');
+    const styleId = parsed.sheets[0].cells[cellKey(0, 0)]?.styleId;
+    expect(styleId).toBeDefined();
+    const borders = parsed.styles[styleId!]?.borders;
+    expect(borders?.top?.style).toBe('dashed');
+    expect(borders?.top?.weight).toBe('medium');
+    expect(borders?.bottom?.style).toBe('dashed');
+    expect(borders?.bottom?.weight).toBe('medium');
   });
 });

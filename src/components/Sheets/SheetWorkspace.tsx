@@ -21,7 +21,11 @@ import {
 } from 'lucide-react';
 import { cellKey, formatRangeA1, normalizeRange } from '@/core/sheets/cellAddress';
 import { insertOrReplaceRefInFormula } from '@/core/sheets/formula/formulaEditing';
-import { computeVirtualDimensions } from '@/core/sheets/gridGeometry';
+import {
+  computeVirtualDimensions,
+  DEFAULT_COL_WIDTH_CHARS,
+  DEFAULT_ROW_HEIGHT_PT,
+} from '@/core/sheets/gridGeometry';
 import { resolveFreezePanesTarget } from '@/core/sheets/styleUtils';
 import { formatCellInput } from '@/core/sheets/workbookFactory';
 import { useSheetStore } from '@/store/useSheetStore';
@@ -29,6 +33,7 @@ import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { SCellRef, SRangeRef } from '@/types/sheets';
 import { SheetContextMenu, type SheetContextMenuItem } from './SheetContextMenu';
 import {
+  SheetDimensionDialog,
   SheetFindReplacePanel,
   SheetHyperlinkDialog,
   SheetNoteDialog,
@@ -122,6 +127,10 @@ export function SheetWorkspace() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [noteDialogCell, setNoteDialogCell] = useState<SCellRef | null>(null);
   const [linkDialogCell, setLinkDialogCell] = useState<SCellRef | null>(null);
+  const [dimensionDialog, setDimensionDialog] = useState<{
+    axis: 'row' | 'col';
+    indices: number[];
+  } | null>(null);
 
   const session = openWorkbooks.find((s) => s.id === activeWorkbookId);
   const workbook = session?.workbook;
@@ -285,6 +294,11 @@ export function SheetWorkspace() {
           onSelect: () => unhideRows(rowIndices, activeSheet.id),
         },
         {
+          id: 'row-height',
+          label: 'Row Height...',
+          onSelect: () => setDimensionDialog({ axis: 'row', indices: rowIndices }),
+        },
+        {
           id: 'autofit-row',
           label: 'AutoFit Row Height',
           onSelect: () => autoFitRows(rowIndices, activeSheet.id),
@@ -333,6 +347,11 @@ export function SheetWorkspace() {
           label: `Unhide Column${labelSuffix}`,
           icon: <Eye className="h-3.5 w-3.5" />,
           onSelect: () => unhideCols(colIndices, activeSheet.id),
+        },
+        {
+          id: 'col-width',
+          label: 'Column Width...',
+          onSelect: () => setDimensionDialog({ axis: 'col', indices: colIndices }),
         },
         {
           id: 'autofit-col',
@@ -599,6 +618,25 @@ export function SheetWorkspace() {
     ? activeSheet.cells[cellKey(linkDialogCell.row, linkDialogCell.col)]
     : undefined;
 
+  const dimensionDefaultValue = dimensionDialog
+    ? dimensionDialog.axis === 'row'
+      ? (activeSheet.defaultRowHeight ?? DEFAULT_ROW_HEIGHT_PT)
+      : (activeSheet.defaultColWidth ?? DEFAULT_COL_WIDTH_CHARS)
+    : DEFAULT_ROW_HEIGHT_PT;
+
+  const dimensionInitialValue: number | null = dimensionDialog
+    ? (() => {
+        const vals = dimensionDialog.indices.map((idx) =>
+          dimensionDialog.axis === 'row'
+            ? (activeSheet.rowMeta[idx]?.height ?? dimensionDefaultValue)
+            : (activeSheet.colMeta[idx]?.width ?? dimensionDefaultValue),
+        );
+        if (vals.length === 0) return dimensionDefaultValue;
+        const first = vals[0];
+        return vals.every((v) => Math.abs(v - first) < 0.01) ? first : null;
+      })()
+    : null;
+
   return (
     <div className="flex flex-1 flex-col overflow-hidden bg-white">
       {/* Formula Bar */}
@@ -798,6 +836,30 @@ export function SheetWorkspace() {
             setCellHyperlink(linkDialogCell.row, linkDialogCell.col, undefined, undefined, activeSheet.id)
           }
           onClose={() => setLinkDialogCell(null)}
+        />
+      )}
+      {dimensionDialog && (
+        <SheetDimensionDialog
+          open
+          axis={dimensionDialog.axis}
+          indices={dimensionDialog.indices}
+          initialValue={dimensionInitialValue}
+          defaultValue={dimensionDefaultValue}
+          onApply={(value) => {
+            if (dimensionDialog.axis === 'row') {
+              setRowHeight(dimensionDialog.indices, value, activeSheet.id);
+            } else {
+              setColWidth(dimensionDialog.indices, value, activeSheet.id);
+            }
+          }}
+          onResetDefault={() => {
+            if (dimensionDialog.axis === 'row') {
+              setRowHeight(dimensionDialog.indices, undefined, activeSheet.id);
+            } else {
+              setColWidth(dimensionDialog.indices, undefined, activeSheet.id);
+            }
+          }}
+          onClose={() => setDimensionDialog(null)}
         />
       )}
     </div>

@@ -401,3 +401,26 @@
   - `git status -s` confirmed zero Visio files modified (`src/store/useEditorStore.ts` and Visio `src/core/*` untouched).
   - `npm run typecheck` (0 errors), `npm run test` (**38/38 files, 492/492 passed**), `npm run build` (`tsc -b && vite build`, 1,979 modules, 2.10s).
 - **Open caveats:** Google Sheets URL import, Print/PDF export, and IndexedDB AutoSave/Save-Before-Close arrive in **MT6**. Split-Screen Dual-Workspace Mode (`Visio | Sheets`) arrives in **MT7**.
+
+### Pass 38.1 — MT5 Polish: Manual Row Height/Column Width & Visual Border Picker
+- **Two user-reported gripes addressed (zero Visio files modified):**
+  1. **Manual Row Height / Column Width:** Added portaled `SheetDimensionDialog` (`z-[9999]`, `testId` `sheet-row-height-dialog` / `sheet-col-width-dialog`) supporting numeric input (`step="0.5"`, row `1–409 pt`, column `1–255 chars`), live `≈ N px` preview, default reference hint, validation, mixed-value placeholder, `Reset to Default`, `Cancel`, and `OK`. Wired `Row Height...` and `Column Width...` items into row/column right-click context menus in `SheetWorkspace.tsx` (above `AutoFit`).
+  2. **Visual Cell Border Menu:** Built shared `BorderPickerPanel.tsx` exporting `BORDER_COLOR_SWATCHES`, `BorderPresetIcon` (20×20 SVG 2×2 grid preview styled in active color/line style/weight for all 10 presets including `Inside`), and `BorderPickerPanel` (presets, 4 SVG line-style toggles: Solid/Dashed/Dotted/Double, 3 SVG weight toggles: Thin/Medium/Thick, 18 color swatches + native color picker + hex readout). Wired into both the Ribbon Borders popover (`SheetRibbon.tsx`, keeping popover open while tweaking pen options and adding active color bar + chevron on trigger) and the Inspector dock (`SheetInspectorDock.tsx`, `compact` mode).
+- **Files touched:**
+  - `src/types/sheets.ts` — added `SBorderWeight`, `SBorderLineStyle`, and optional `weight?: SBorderWeight` on `SCellBorderSide`.
+  - `src/core/sheets/styleUtils.ts` — added `'inside'` preset, `BorderApplyOptions`, `resolveBorderSide`, `getBorderSideWeight`, `formatBorderSideCss`; extended `computeRangeBorderPatches`.
+  - `src/core/sheets/formats/xlsx/writer.ts` & `reader.ts` — round-trip `dashed` + `medium`/`thick` ↔ OOXML `mediumDashed` preserving `weight`.
+  - `src/core/sheets/formats/ods/writer.ts` — updated `fmtSide` to use `getBorderSideWeight`.
+  - `src/store/useSheetStore.ts` — added `borderColor`, `borderLineStyle`, `borderWeight`, setters, and pen-aware `applyBorderPreset`.
+  - `src/components/Sheets/BorderPickerPanel.tsx` (new) — visual border picker component (`ReactElement[]` typing).
+  - `src/components/Sheets/SheetDialogs.tsx` — added `SheetDimensionDialog`.
+  - `src/components/Sheets/SheetGrid.tsx` — replaced local `mapBorderCss` body with `formatBorderSideCss`.
+  - `src/components/Sheets/SheetRibbon.tsx` — replaced text border menu with `BorderPickerPanel` (`width={286}`, `testId="sheet-borders-menu"`) and active color-bar trigger.
+  - `src/components/Sheets/SheetInspectorDock.tsx` — replaced text border buttons with compact `BorderPickerPanel`.
+  - `src/components/Sheets/SheetWorkspace.tsx` — wired `Row Height...` / `Column Width...` context menu items and `SheetDimensionDialog`.
+  - `src/core/sheets/mt5RibbonInspector.test.ts` — added 4 tests (style/weight/color helpers & CSS output, `BorderApplyOptions`/`inside`/`thickOutside`, store pen state + manual row/col dimensions with reset & undo/redo, and `.xlsx` `mediumDashed` round-trip).
+- **Verified:**
+  - `grep` confirmed zero React/DOM imports or globals in `src/core/sheets/`.
+  - `git status -s` confirmed zero Visio files modified (`src/store/useEditorStore.ts` and Visio `src/core/*` untouched).
+  - `npm run typecheck` (0 errors), `npm run test` (**38/38 files, 496/496 passed**; `mt5RibbonInspector.test.ts` 23/23), `npm run build` (`tsc -b && vite build`, 1,980 modules, 2.07s).
+- **Open caveats:** Ready for **MT6** (Google Sheets URL import, Print/PDF export, IndexedDB AutoSave/Save-Before-Close).

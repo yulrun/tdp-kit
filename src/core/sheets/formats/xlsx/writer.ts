@@ -11,6 +11,7 @@ import {
   parseXml,
 } from '../../../formats/vsdx/opcPackage';
 import type {
+  SCellBorderSide,
   SCellStyle,
   SWorkbook,
   SWorksheet,
@@ -67,15 +68,18 @@ function findBuiltinNumFmtId(code: string): number | undefined {
   return undefined;
 }
 
-function mapBorderToOoxml(style: string): string {
-  switch (style) {
+function mapBorderToOoxml(side: SCellBorderSide): string {
+  if (side.style === 'dashed' && (side.weight === 'medium' || side.weight === 'thick')) {
+    return 'mediumDashed';
+  }
+  switch (side.style) {
     case 'thin':
     case 'medium':
     case 'thick':
     case 'dashed':
     case 'dotted':
     case 'double':
-      return style;
+      return side.style;
     default:
       return 'thin';
   }
@@ -196,7 +200,7 @@ function buildStylesXml(stylesMap: Record<string, SCellStyle>): BuiltStyles {
         const sideXml = (tag: 'left' | 'right' | 'top' | 'bottom'): string => {
           const side = st.borders?.[tag];
           if (!side) return `<${tag}/>`;
-          const s = mapBorderToOoxml(side.style);
+          const s = mapBorderToOoxml(side);
           const argb = hexToArgb(side.color);
           if (argb) {
             return `<${tag} style="${s}"><color rgb="${argb}"/></${tag}>`;

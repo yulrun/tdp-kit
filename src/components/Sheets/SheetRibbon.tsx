@@ -65,13 +65,13 @@ import {
   FONT_SIZE_OPTIONS,
   NUMBER_FORMAT_PRESETS,
   resolveFreezePanesTarget,
-  type BorderPreset,
 } from '@/core/sheets/styleUtils';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { SheetRibbonTabId } from '@/types/sheets';
 import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
+import { BorderPickerPanel } from './BorderPickerPanel';
 import {
   SheetDefineNameDialog,
   SheetHyperlinkDialog,
@@ -93,18 +93,6 @@ const QUICK_PALETTE = [
   '#FFC7CE', '#F8CBAD', '#FFEB9C', '#C6EFCE', '#BDD7EE', '#D9E1F2',
   '#FF0000', '#ED7D31', '#FFC000', '#217346', '#2B579A', '#7030A0',
   '#9C0006', '#C55A11', '#9C5700', '#006100', '#1F4E79', '#4A1D70',
-];
-
-const BORDER_OPTIONS: Array<{ preset: BorderPreset; label: string }> = [
-  { preset: 'bottom', label: 'Bottom Border' },
-  { preset: 'top', label: 'Top Border' },
-  { preset: 'left', label: 'Left Border' },
-  { preset: 'right', label: 'Right Border' },
-  { preset: 'none', label: 'No Border' },
-  { preset: 'all', label: 'All Borders' },
-  { preset: 'outside', label: 'Outside Borders' },
-  { preset: 'thickOutside', label: 'Thick Outside Borders' },
-  { preset: 'topAndBottom', label: 'Top and Bottom Border' },
 ];
 
 type RibbonPopoverId =
@@ -352,6 +340,12 @@ export function SheetRibbon() {
   const setNumberFormat = useSheetStore((s) => s.setNumberFormat);
   const adjustDecimals = useSheetStore((s) => s.adjustDecimals);
   const applyBorderPreset = useSheetStore((s) => s.applyBorderPreset);
+  const borderColor = useSheetStore((s) => s.borderColor);
+  const borderLineStyle = useSheetStore((s) => s.borderLineStyle);
+  const borderWeight = useSheetStore((s) => s.borderWeight);
+  const setBorderColor = useSheetStore((s) => s.setBorderColor);
+  const setBorderLineStyle = useSheetStore((s) => s.setBorderLineStyle);
+  const setBorderWeight = useSheetStore((s) => s.setBorderWeight);
   const clearSelection = useSheetStore((s) => s.clearSelection);
   const mergeSelection = useSheetStore((s) => s.mergeSelection);
   const unmergeSelection = useSheetStore((s) => s.unmergeSelection);
@@ -675,31 +669,41 @@ export function SheetRibbon() {
                         anchorRefs.current.borders = el;
                       }}
                     >
-                      <RibbonSmallButton
-                        icon={<Grid3x3 className="h-3.5 w-3.5" />}
+                      <button
+                        type="button"
                         title="Borders"
                         onClick={() => togglePopover('borders')}
-                      />
+                        className="inline-flex h-[22px] items-center gap-0.5 rounded-[3px] px-1 hover:bg-[#E7F2EB]"
+                      >
+                        <span className="inline-flex flex-col items-center justify-center">
+                          <Grid3x3 className="h-3 w-3 text-[#323130]" />
+                          <span
+                            className="h-[3px] w-3.5 rounded-[1px] border border-[#C8C6C4]"
+                            style={{ backgroundColor: borderColor }}
+                          />
+                        </span>
+                        <ChevronDown className="h-2.5 w-2.5 text-[#605E5C]" />
+                      </button>
                     </div>
                     {openPopover === 'borders' && (
                       <PortaledPopover
                         anchorEl={anchorRefs.current.borders}
-                        width={176}
+                        width={286}
+                        testId="sheet-borders-menu"
                         onClose={() => setOpenPopover(null)}
                       >
-                        {BORDER_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.preset}
-                            type="button"
-                            onClick={() => {
-                              applyBorderPreset(opt.preset);
-                              setOpenPopover(null);
-                            }}
-                            className="flex w-full items-center px-3 py-1 text-left hover:bg-[#E7F2EB]"
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
+                        <BorderPickerPanel
+                          color={borderColor}
+                          lineStyle={borderLineStyle}
+                          weight={borderWeight}
+                          onChangeColor={setBorderColor}
+                          onChangeLineStyle={setBorderLineStyle}
+                          onChangeWeight={setBorderWeight}
+                          onApplyPreset={(preset) => {
+                            applyBorderPreset(preset);
+                            setOpenPopover(null);
+                          }}
+                        />
                       </PortaledPopover>
                     )}
 

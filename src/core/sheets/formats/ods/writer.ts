@@ -5,8 +5,9 @@
  */
 
 import JSZip from 'jszip';
-import type { SCellStyle, SWorkbook } from '../../../../types/sheets';
+import type { SCellBorderSide, SCellStyle, SWorkbook } from '../../../../types/sheets';
 import { cellKey } from '../../cellAddress';
+import { getBorderSideWeight } from '../../styleUtils';
 import { getWorksheetUsedBounds } from '../../workbookFactory';
 
 const ODS_MIME = 'application/vnd.oasis.opendocument.spreadsheet';
@@ -57,9 +58,10 @@ function buildOdsStyleElements(
     cellProps.push(`fo:background-color="${escapeXml(st.fill.color)}"`);
   }
   if (st.borders) {
-    const fmtSide = (side?: { style: string; color?: string }): string | null => {
+    const fmtSide = (side?: SCellBorderSide): string | null => {
       if (!side) return null;
-      const w = side.style === 'thick' ? '2pt' : side.style === 'medium' ? '1.25pt' : '0.75pt';
+      const weight = getBorderSideWeight(side);
+      const w = weight === 'thick' ? '2pt' : weight === 'medium' ? '1.25pt' : '0.75pt';
       const lineStyle =
         side.style === 'dashed'
           ? 'dashed'

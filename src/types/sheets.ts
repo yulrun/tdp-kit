@@ -48,9 +48,13 @@ export type SMergedRange = SRangeRef;
 
 export type SBorderStyle = 'thin' | 'medium' | 'thick' | 'dashed' | 'dotted' | 'double';
 
+export type SBorderWeight = 'thin' | 'medium' | 'thick';
+export type SBorderLineStyle = 'solid' | 'dashed' | 'dotted' | 'double';
+
 export interface SCellBorderSide {
   style: SBorderStyle;
   color?: string; // #RRGGBB
+  weight?: SBorderWeight;
 }
 
 export interface SCellBorders {

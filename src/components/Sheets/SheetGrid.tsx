@@ -51,11 +51,13 @@ import {
 } from '@/core/sheets/gridGeometry';
 import { formatCellValueWithStyle } from '@/core/sheets/numberFormat';
 import { BLANK_FILTER_TOKEN } from '@/core/sheets/sortFilter';
+import {
+  formatBorderSideCss,
+} from '@/core/sheets/styleUtils';
 import { DEFAULT_CELL_STYLE, getWorksheetUsedBounds } from '@/core/sheets/workbookFactory';
 import type { FormulaAuditState } from '@/store/useSheetStore';
 import type {
   SAutoFilterColumn,
-  SBorderStyle,
   SCellBorderSide,
   SCellRef,
   SCellStyle,
@@ -131,17 +133,7 @@ function isSafeHyperlinkUrl(raw: string): boolean {
 }
 
 function mapBorderCss(side?: SCellBorderSide): string | undefined {
-  if (!side) return undefined;
-  const color = side.color ?? '#000000';
-  const styleWidths: Record<SBorderStyle, string> = {
-    thin: `1px solid ${color}`,
-    medium: `2px solid ${color}`,
-    thick: `3px solid ${color}`,
-    dashed: `1px dashed ${color}`,
-    dotted: `1px dotted ${color}`,
-    double: `3px double ${color}`,
-  };
-  return styleWidths[side.style];
+  return formatBorderSideCss(side);
 }
 
 function buildCellStyleCss(style: SCellStyle | undefined, zoom: number): CSSProperties {

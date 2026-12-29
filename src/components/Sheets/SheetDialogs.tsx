@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, Link2, MessageSquare, Search, Tag, X } from 'lucide-react';
-import { formatA1, formatRangeA1 } from '@/core/sheets/cellAddress';
+import { colToLetter, formatA1, formatRangeA1 } from '@/core/sheets/cellAddress';
+import { colWidthUnitsToPx, rowHeightPtToPx } from '@/core/sheets/gridGeometry';
 import { findMatchingCells } from '@/core/sheets/sortFilter';
 import { useSheetStore } from '@/store/useSheetStore';
 import type { SCellRef } from '@/types/sheets';
@@ -577,6 +578,193 @@ export function SheetDefineNameDialog({
             </button>
           </div>
         </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export interface SheetDimensionDialogProps {
+  open: boolean;
+  axis: 'row' | 'col';
+  indices: number[];
+  initialValue: number | null; // null when multi-selection has mixed sizes
+  defaultValue: number;
+  onApply: (value: number) => void;
+  onResetDefault: () => void;
+  onClose: () => void;
+}
+
+function formatDimensionTarget(axis: 'row' | 'col', indices: number[]): string {
+  if (indices.length === 0) return axis === 'row' ? 'Row' : 'Column';
+  const sorted = [...indices].sort((a, b) => a - b);
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  const contiguous = last - first + 1 === sorted.length;
+  if (axis === 'row') {
+    if (sorted.length === 1) return `Row ${first + 1}`;
+    if (contiguous) return `Rows ${first + 1}–${last + 1} (${sorted.length} rows)`;
+    return `${sorted.length} selected rows`;
+  }
+  if (sorted.length === 1) return `Column ${colToLetter(first)}`;
+  if (contiguous) {
+    return `Columns ${colToLetter(first)}–${colToLetter(last)} (${sorted.length} cols)`;
+  }
+  return `${sorted.length} selected columns`;
+}
+
+export function SheetDimensionDialog({
+  open,
+  axis,
+  indices,
+  initialValue,
+  defaultValue,
+  onApply,
+  onResetDefault,
+  onClose,
+}: SheetDimensionDialogProps) {
+  const [rawValue, setRawValue] = useState(initialValue !== null ? String(initialValue) : '');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setRawValue(initialValue !== null ? String(initialValue) : '');
+    setError(null);
+  }, [open, initialValue, axis, indices]);
+
+  if (!open || typeof document === 'undefined') return null;
+
+  const isRow = axis === 'row';
+  const title = isRow ? 'Row Height' : 'Column Width';
+  const minVal = 1;
+  const maxVal = isRow ? 409 : 255;
+  const unitLabel = isRow ? 'points (pt)' : 'characters';
+  const defaultUnitShort = isRow ? 'pt' : 'chars';
+  const parsed = rawValue.trim() === '' ? NaN : Number(rawValue);
+  const isValidPreview = Number.isFinite(parsed) && parsed >= minVal && parsed <= maxVal;
+  const pxPreview = isValidPreview
+    ? isRow
+      ? rowHeightPtToPx(parsed, 1)
+      : colWidthUnitsToPx(parsed, 1)
+    : null;
+
+  const handleSubmit = () => {
+    const trimmed = rawValue.trim();
+    const num = trimmed === '' ? NaN : Number(trimmed);
+    if (!Number.isFinite(num) || num < minVal || num > maxVal) {
+      setError(`Enter a number between ${minVal} and ${maxVal} ${defaultUnitShort}.`);
+      return;
+    }
+    const rounded = isRow ? Math.round(num * 10) / 10 : Math.round(num * 100) / 100;
+    onApply(rounded);
+    onClose();
+  };
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/25 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        data-testid={isRow ? 'sheet-row-height-dialog' : 'sheet-col-width-dialog'}
+        className="w-[320px] rounded border border-[#C8C6C4] bg-white text-[11px] text-[#201F1E] shadow-xl"
+      >
+        <div className="flex items-center justify-between border-b border-[#D2D0CE] bg-[#F3F2F1] px-3 py-2">
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-[#185A36]">{title}</span>
+            <span className="rounded bg-[#E7F2EB] px-1.5 py-0.5 text-[10px] font-medium text-[#185A36]">
+              {formatDimensionTarget(axis, indices)}
+            </span>
+          </div>
+          <button
+            type="button"
+            aria-label={`Close ${title}`}
+            onClick={onClose}
+            className="rounded p-0.5 hover:bg-[#E1DFDD]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSubmit();
+          }}
+          className="space-y-2.5 p-3"
+        >
+          <div>
+            <label className="mb-1 block text-[10.5px] font-medium text-[#323130]">
+              {title} ({unitLabel})
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                step="0.5"
+                min={minVal}
+                max={maxVal}
+                autoFocus
+                onFocus={(e) => e.currentTarget.select()}
+                value={rawValue}
+                placeholder={initialValue === null ? 'Mixed' : String(defaultValue)}
+                onChange={(e) => {
+                  setRawValue(e.target.value);
+                  if (error) setError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    onClose();
+                  }
+                }}
+                className="w-full rounded border border-[#C8C6C4] px-2 py-1 text-[11px] tabular-nums focus:border-[#217346] focus:outline-none"
+              />
+              <span className="shrink-0 rounded border border-[#EDEBE9] bg-[#FAF9F8] px-1.5 py-1 text-[10px] tabular-nums text-[#605E5C]">
+                {pxPreview !== null ? `≈ ${pxPreview} px` : '— px'}
+              </span>
+            </div>
+            <div className="mt-1 flex items-center justify-between text-[10px] text-[#605E5C]">
+              <span>
+                Range: {minVal}–{maxVal} {defaultUnitShort}
+              </span>
+              <span>
+                Default: {defaultValue} {defaultUnitShort}
+              </span>
+            </div>
+          </div>
+
+          {error && <p className="text-[10px] text-[#A4262C]">{error}</p>}
+
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                onResetDefault();
+                onClose();
+              }}
+              className="rounded border border-[#C8C6C4] bg-white px-2.5 py-1 text-[10.5px] text-[#323130] hover:bg-[#F3F2F1]"
+            >
+              Reset to Default
+            </button>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded border border-[#C8C6C4] bg-white px-2.5 py-1 hover:bg-[#F3F2F1]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded bg-[#217346] px-3 py-1 font-medium text-white hover:bg-[#185A36]"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </form>
       </div>
     </div>,
     document.body,

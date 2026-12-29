@@ -25,12 +25,12 @@ import {
   FONT_FAMILY_OPTIONS,
   FONT_SIZE_OPTIONS,
   NUMBER_FORMAT_PRESETS,
-  type BorderPreset,
 } from '@/core/sheets/styleUtils';
 import { getWorksheetUsedBounds } from '@/core/sheets/workbookFactory';
 import { useSheetStore, type SheetInspectorTabId } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { SConditionalFormatOperator } from '@/types/sheets';
+import { BorderPickerPanel } from './BorderPickerPanel';
 
 const SWATCHES = [
   '#FFFFFF', '#F3F2F1', '#D9D9D9', '#8A8886', '#323130', '#000000',
@@ -91,6 +91,12 @@ export function SheetInspectorDock() {
   const toggleWrapText = useSheetStore((s) => s.toggleWrapText);
   const setNumberFormat = useSheetStore((s) => s.setNumberFormat);
   const applyBorderPreset = useSheetStore((s) => s.applyBorderPreset);
+  const borderColor = useSheetStore((s) => s.borderColor);
+  const borderLineStyle = useSheetStore((s) => s.borderLineStyle);
+  const borderWeight = useSheetStore((s) => s.borderWeight);
+  const setBorderColor = useSheetStore((s) => s.setBorderColor);
+  const setBorderLineStyle = useSheetStore((s) => s.setBorderLineStyle);
+  const setBorderWeight = useSheetStore((s) => s.setBorderWeight);
   const mergeSelection = useSheetStore((s) => s.mergeSelection);
   const unmergeSelection = useSheetStore((s) => s.unmergeSelection);
 
@@ -368,27 +374,16 @@ export function SheetInspectorDock() {
               <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
                 Borders
               </div>
-              <div className="grid grid-cols-3 gap-1">
-                {(
-                  [
-                    ['all', 'All'],
-                    ['outside', 'Outside'],
-                    ['thickOutside', 'Thick'],
-                    ['top', 'Top'],
-                    ['bottom', 'Bottom'],
-                    ['none', 'Clear'],
-                  ] as Array<[BorderPreset, string]>
-                ).map(([preset, label]) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => applyBorderPreset(preset)}
-                    className="rounded border border-[#C8C6C4] bg-white px-1.5 py-1 text-[10px] hover:bg-[#E7F2EB]"
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <BorderPickerPanel
+                compact
+                color={borderColor}
+                lineStyle={borderLineStyle}
+                weight={borderWeight}
+                onChangeColor={setBorderColor}
+                onChangeLineStyle={setBorderLineStyle}
+                onChangeWeight={setBorderWeight}
+                onApplyPreset={(preset) => applyBorderPreset(preset)}
+              />
             </div>
 
             <div className="rounded border border-[#D2D0CE] bg-white p-2">

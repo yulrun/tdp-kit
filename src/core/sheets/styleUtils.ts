@@ -5,6 +5,8 @@
  */
 
 import type {
+  SBorderLineStyle,
+  SBorderWeight,
   SCell,
   SCellAlignment,
   SCellBorders,
@@ -213,6 +215,7 @@ export type BorderPreset =
   | 'all'
   | 'outside'
   | 'thickOutside'
+  | 'inside'
   | 'bottom'
   | 'top'
   | 'left'
@@ -220,19 +223,71 @@ export type BorderPreset =
   | 'topAndBottom'
   | 'none';
 
+export interface BorderApplyOptions {
+  color?: string;
+  lineStyle?: SBorderLineStyle;
+  weight?: SBorderWeight;
+}
+
+export function resolveBorderSide(
+  lineStyle: SBorderLineStyle,
+  weight: SBorderWeight,
+  color = '#000000',
+): SCellBorderSide {
+  if (lineStyle === 'solid') {
+    return { style: weight, color, weight };
+  }
+  return { style: lineStyle, color, weight };
+}
+
+export function getBorderSideWeight(side: SCellBorderSide): SBorderWeight {
+  if (side.weight) return side.weight;
+  if (side.style === 'thick') return 'thick';
+  if (side.style === 'medium') return 'medium';
+  return 'thin';
+}
+
+export function formatBorderSideCss(side?: SCellBorderSide): string | undefined {
+  if (!side) return undefined;
+  const color = side.color ?? '#000000';
+  const weight = getBorderSideWeight(side);
+  const cssStyle =
+    side.style === 'dashed' || side.style === 'dotted' || side.style === 'double'
+      ? side.style
+      : 'solid';
+  const px =
+    cssStyle === 'double'
+      ? weight === 'thick'
+        ? 5
+        : weight === 'medium'
+          ? 4
+          : 3
+      : weight === 'thick'
+        ? 3
+        : weight === 'medium'
+          ? 2
+          : 1;
+  return `${px}px ${cssStyle} ${color}`;
+}
+
 /**
- * Computes per-cell border updates for a range preset (e.g. All Borders, Thick Outside, None).
+ * Computes per-cell border updates for a range preset (e.g. All Borders, Thick Outside, Inside, None).
  * Keys are `${row}:${col}`; value `null` clears borders.
  */
 export function computeRangeBorderPatches(
   range: SRangeRef,
   preset: BorderPreset,
-  color = '#000000',
+  colorOrOptions: string | BorderApplyOptions = '#000000',
 ): Map<string, SCellBorders | null> {
   const norm = normalizeRange(range);
   const patches = new Map<string, SCellBorders | null>();
-  const thin: SCellBorderSide = { style: 'thin', color };
-  const thick: SCellBorderSide = { style: 'medium', color };
+  const opts: BorderApplyOptions =
+    typeof colorOrOptions === 'string' ? { color: colorOrOptions } : colorOrOptions;
+  const color = opts.color ?? '#000000';
+  const lineStyle = opts.lineStyle ?? 'solid';
+  const weight = opts.weight ?? 'thin';
+  const side = resolveBorderSide(lineStyle, weight, color);
+  const thickSide = resolveBorderSide(lineStyle, weight === 'thick' ? 'thick' : 'medium', color);
 
   for (let r = norm.startRow; r <= norm.endRow; r += 1) {
     for (let c = norm.startCol; c <= norm.endCol; c += 1) {
@@ -244,38 +299,44 @@ export function computeRangeBorderPatches(
       const b: SCellBorders = {};
       switch (preset) {
         case 'all':
-          b.top = thin;
-          b.right = thin;
-          b.bottom = thin;
-          b.left = thin;
+          b.top = side;
+          b.right = side;
+          b.bottom = side;
+          b.left = side;
           break;
         case 'outside':
-          if (r === norm.startRow) b.top = thin;
-          if (r === norm.endRow) b.bottom = thin;
-          if (c === norm.startCol) b.left = thin;
-          if (c === norm.endCol) b.right = thin;
+          if (r === norm.startRow) b.top = side;
+          if (r === norm.endRow) b.bottom = side;
+          if (c === norm.startCol) b.left = side;
+          if (c === norm.endCol) b.right = side;
           break;
         case 'thickOutside':
-          if (r === norm.startRow) b.top = thick;
-          if (r === norm.endRow) b.bottom = thick;
-          if (c === norm.startCol) b.left = thick;
-          if (c === norm.endCol) b.right = thick;
+          if (r === norm.startRow) b.top = thickSide;
+          if (r === norm.endRow) b.bottom = thickSide;
+          if (c === norm.startCol) b.left = thickSide;
+          if (c === norm.endCol) b.right = thickSide;
+          break;
+        case 'inside':
+          if (r < norm.endRow) b.bottom = side;
+          if (r > norm.startRow) b.top = side;
+          if (c < norm.endCol) b.right = side;
+          if (c > norm.startCol) b.left = side;
           break;
         case 'top':
-          if (r === norm.startRow) b.top = thin;
+          if (r === norm.startRow) b.top = side;
           break;
         case 'bottom':
-          if (r === norm.endRow) b.bottom = thin;
+          if (r === norm.endRow) b.bottom = side;
           break;
         case 'left':
-          if (c === norm.startCol) b.left = thin;
+          if (c === norm.startCol) b.left = side;
           break;
         case 'right':
-          if (c === norm.endCol) b.right = thin;
+          if (c === norm.endCol) b.right = side;
           break;
         case 'topAndBottom':
-          if (r === norm.startRow) b.top = thin;
-          if (r === norm.endRow) b.bottom = thin;
+          if (r === norm.startRow) b.top = side;
+          if (r === norm.endRow) b.bottom = side;
           break;
       }
       if (Object.keys(b).length > 0) {

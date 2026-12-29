@@ -68,6 +68,7 @@ import {
   detectAutoSumRange,
   FONT_SIZE_OPTIONS,
   mergeCellStyle,
+  type BorderApplyOptions,
   type BorderPreset,
   type SStylePatch,
 } from '@/core/sheets/styleUtils';
@@ -83,6 +84,8 @@ import {
 import type {
   OpenWorkbookSession,
   SAutoFilterColumn,
+  SBorderLineStyle,
+  SBorderWeight,
   SCell,
   SCellRef,
   SCellStyle,
@@ -263,6 +266,9 @@ export interface SheetStoreState {
   activeCell: SCellRef;
   selection: SRangeRef;
   clipboard: SheetClipboardPayload | null;
+  borderColor: string;
+  borderLineStyle: SBorderLineStyle;
+  borderWeight: SBorderWeight;
 
   newWorkbook: (fileName?: string) => string;
   openWorkbookBytes: (bytes: Uint8Array, fileName: string) => Promise<string>;
@@ -328,7 +334,10 @@ export interface SheetStoreState {
   adjustIndent: (delta: 1 | -1) => void;
   setNumberFormat: (numFmt: string, numFmtId?: number) => void;
   adjustDecimals: (delta: 1 | -1) => void;
-  applyBorderPreset: (preset: BorderPreset, color?: string) => void;
+  setBorderColor: (color: string) => void;
+  setBorderLineStyle: (style: SBorderLineStyle) => void;
+  setBorderWeight: (weight: SBorderWeight) => void;
+  applyBorderPreset: (preset: BorderPreset, colorOrOptions?: string | BorderApplyOptions) => void;
   clearSelection: (mode: 'contents' | 'formats' | 'all') => void;
   mergeSelection: (center?: boolean) => void;
   unmergeSelection: () => void;
@@ -394,6 +403,9 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   activeCell: DEFAULT_CELL_REF,
   selection: DEFAULT_SELECTION,
   clipboard: null,
+  borderColor: '#000000',
+  borderLineStyle: 'solid',
+  borderWeight: 'thin',
 
   newWorkbook: (fileName) => {
     const resolvedName = fileName?.trim() || `Book${newBookCounter++}.xlsx`;
@@ -1504,12 +1516,24 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     );
   },
 
-  applyBorderPreset: (preset, color = '#000000') => {
+  setBorderColor: (color) => set({ borderColor: color }),
+  setBorderLineStyle: (style) => set({ borderLineStyle: style }),
+  setBorderWeight: (weight) => set({ borderWeight: weight }),
+
+  applyBorderPreset: (preset, colorOrOptions) => {
     set((curr) =>
       applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) => {
         const ws = wb.sheets.find((s) => s.id === wb.activeSheetId);
         if (!ws) return wb;
-        const borderMap = computeRangeBorderPatches(curr.selection, preset, color);
+        const resolvedOptions: string | BorderApplyOptions =
+          colorOrOptions !== undefined
+            ? colorOrOptions
+            : {
+                color: curr.borderColor,
+                lineStyle: curr.borderLineStyle,
+                weight: curr.borderWeight,
+              };
+        const borderMap = computeRangeBorderPatches(curr.selection, preset, resolvedOptions);
         if (borderMap.size === 0) return wb;
         const draftWb: SWorkbook = { ...wb, styles: { ...wb.styles } };
         const entries: Array<{ row: number; col: number; cell: SCell | undefined }> = [];

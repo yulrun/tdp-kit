@@ -194,30 +194,33 @@ function resolveColorElement(el: Element | undefined, themeColors: readonly stri
   return base;
 }
 
-function mapBorderStyle(raw: string | null | undefined): SBorderStyle | undefined {
+function mapBorderStyle(
+  raw: string | null | undefined,
+): { style: SBorderStyle; weight?: 'thin' | 'medium' | 'thick' } | undefined {
   if (!raw || raw === 'none') return undefined;
   switch (raw) {
     case 'thin':
     case 'hair':
-      return 'thin';
+      return { style: 'thin' };
     case 'medium':
-    case 'mediumDashed':
     case 'mediumDashDot':
     case 'mediumDashDotDot':
     case 'slantDashDot':
-      return 'medium';
+      return { style: 'medium' };
+    case 'mediumDashed':
+      return { style: 'dashed', weight: 'medium' };
     case 'thick':
-      return 'thick';
+      return { style: 'thick' };
     case 'dashed':
     case 'dashDot':
     case 'dashDotDot':
-      return 'dashed';
+      return { style: 'dashed' };
     case 'dotted':
-      return 'dotted';
+      return { style: 'dotted' };
     case 'double':
-      return 'double';
+      return { style: 'double' };
     default:
-      return 'thin';
+      return { style: 'thin' };
   }
 }
 
@@ -332,10 +335,14 @@ function parseStyles(
       for (const side of ['top', 'right', 'bottom', 'left'] as const) {
         const sideEl = firstChildElement(borderEl, side);
         if (!sideEl) continue;
-        const style = mapBorderStyle(sideEl.getAttribute('style'));
-        if (!style) continue;
+        const parsed = mapBorderStyle(sideEl.getAttribute('style'));
+        if (!parsed) continue;
         const color = resolveColorElement(firstChildElement(sideEl, 'color'), themeColors);
-        const def: SCellBorderSide = color ? { style, color } : { style };
+        const def: SCellBorderSide = {
+          style: parsed.style,
+          ...(parsed.weight ? { weight: parsed.weight } : {}),
+          ...(color ? { color } : {}),
+        };
         b[side] = def;
         hasAny = true;
       }
