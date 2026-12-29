@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { FilePlus2, FileSpreadsheet, Plus, X } from 'lucide-react';
+import { FileSpreadsheet, Plus, X } from 'lucide-react';
+import { VisioFileIcon } from '@/components/Shell/VisioFileIcon';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -108,14 +109,7 @@ export function DocumentTabs() {
                   : 'border-transparent bg-[#DFDDDB]/80 text-[#605E5C] hover:border-[#D2D0CE] hover:bg-[#F3F2F1] hover:text-[#201F1E]'
               }`}
             >
-              <img
-                src="/assets/icons/icon-32.png"
-                alt=""
-                width={14}
-                height={14}
-                draggable={false}
-                className="h-3.5 w-3.5 shrink-0 rounded-[2px] object-contain"
-              />
+              <VisioFileIcon className="h-3.5 w-3.5 shrink-0 text-[#2B579A]" />
               <span className="min-w-0 flex-1 truncate">
                 {fileName}
                 {isDirty ? ' *' : ''}
@@ -228,7 +222,7 @@ export function DocumentTabs() {
             }}
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[#E1ECFA] hover:text-[#2B579A]"
           >
-            <FilePlus2 className="h-3.5 w-3.5 text-[#2B579A]" />
+            <VisioFileIcon className="h-3.5 w-3.5 text-[#2B579A]" />
             <span>New Visio Drawing</span>
           </button>
           <button

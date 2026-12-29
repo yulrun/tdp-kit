@@ -108,6 +108,9 @@ import {
   type TextDirectionMode,
   type ThemePresetId,
 } from '@/store/useEditorStore';
+import { useSheetStore } from '@/store/useSheetStore';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
 import type { ActiveTool, RibbonTabId, VDocument, VRow, VShape } from '@/types/visio';
 
 const PT_TO_IN = 1 / 72;
@@ -382,6 +385,16 @@ function shapeHasVisibleLine(doc: VDocument, shape: VShape): boolean {
 
 export function Ribbon() {
   const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
+  const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
+  const activeMode = useWorkspaceStore((s) => s.activeMode);
+  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
+  const shellTheme = resolveShellTheme({
+    hasOpenVisio: hasOpenDocument,
+    hasOpenWorkbook,
+    activeMode,
+    layoutMode,
+  });
+  const theme = SHELL_THEME_CLASSES[shellTheme];
   const activeTab = useEditorStore((s) => s.activeRibbonTab);
   const setActiveTab = useEditorStore((s) => s.setActiveRibbonTab);
   const setShowBackstage = useEditorStore((s) => s.setShowBackstage);
@@ -1486,7 +1499,7 @@ export function Ribbon() {
       />
 
       {/* Tab Strip (28px) */}
-      <div className="flex h-7 items-end bg-[#2B579A] px-1 pt-0.5 text-[12px]">
+      <div className={`flex h-7 items-end ${theme.barBg} px-1 pt-0.5 text-[12px] transition-colors`}>
         {TABS.map((tab) => {
           const isFile = tab.id === 'file';
           const isDisabled = !isFile && !hasOpenDocument;
@@ -1514,11 +1527,11 @@ export function Ribbon() {
               }}
               className={`px-3.5 py-1 leading-none transition-colors ${
                 isFile
-                  ? 'mr-1 rounded-t bg-[#1E447E] font-medium text-white hover:bg-[#163667]'
+                  ? `mr-1 rounded-t ${theme.fileBtn} font-medium text-white`
                   : isDisabled
                     ? 'cursor-not-allowed text-white/40'
                     : isActive
-                      ? 'rounded-t bg-[#F3F2F1] font-semibold text-[#2B579A]'
+                      ? `rounded-t bg-[#F3F2F1] font-semibold ${theme.activeTabText}`
                       : 'text-white/90 hover:bg-white/15'
               }`}
             >

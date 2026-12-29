@@ -17,6 +17,7 @@ import {
   setDocumentFileHandle,
   type FileSystemFileHandleLike,
 } from '@/utils/fileSystemAccess';
+import { resolveShellTheme } from '@/utils/shellTheme';
 
 function createMockHandle(name: string): FileSystemFileHandleLike {
   return {
@@ -236,5 +237,54 @@ describe('fileSystemAccess per-document handle registry', () => {
     expect(getDocumentFileHandle(visioRes.id!)).toBe(h2);
     useEditorStore.getState().closeDocument(visioRes.id!);
     expect(getDocumentFileHandle(visioRes.id!)).toBeNull();
+  });
+});
+
+describe('resolveShellTheme', () => {
+  it('returns neutral dark grey when nothing is open or in split-screen mode', () => {
+    expect(
+      resolveShellTheme({
+        hasOpenVisio: false,
+        hasOpenWorkbook: false,
+        activeMode: 'visio',
+        layoutMode: 'standard',
+      }),
+    ).toBe('neutral');
+
+    expect(
+      resolveShellTheme({
+        hasOpenVisio: true,
+        hasOpenWorkbook: false,
+        activeMode: 'visio',
+        layoutMode: 'standard',
+      }),
+    ).toBe('visio');
+
+    expect(
+      resolveShellTheme({
+        hasOpenVisio: true,
+        hasOpenWorkbook: true,
+        activeMode: 'sheet',
+        layoutMode: 'standard',
+      }),
+    ).toBe('sheet');
+
+    expect(
+      resolveShellTheme({
+        hasOpenVisio: true,
+        hasOpenWorkbook: true,
+        activeMode: 'visio',
+        layoutMode: 'split',
+      }),
+    ).toBe('neutral');
+
+    expect(
+      resolveShellTheme({
+        hasOpenVisio: true,
+        hasOpenWorkbook: true,
+        activeMode: 'sheet',
+        layoutMode: 'split',
+      }),
+    ).toBe('neutral');
   });
 });

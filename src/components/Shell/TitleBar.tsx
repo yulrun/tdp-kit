@@ -13,6 +13,7 @@ import { exportDocumentToPdf } from '@/core/formats/print/pdfExport';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
 import {
   deleteAutoSaveSnapshot,
   getAutoSaveSnapshotKey,
@@ -36,10 +37,18 @@ export function TitleBar() {
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
 
   const activeMode = useWorkspaceStore((s) => s.activeMode);
+  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
   const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
   const isSheetActive = hasOpenWorkbook && activeMode === 'sheet';
+  const shellTheme = resolveShellTheme({
+    hasOpenVisio: hasOpenDocument,
+    hasOpenWorkbook,
+    activeMode,
+    layoutMode,
+  });
+  const theme = SHELL_THEME_CLASSES[shellTheme];
   const hasAnyOpenDoc = hasOpenDocument || hasOpenWorkbook;
   const activeWorkbook = isSheetActive
     ? openWorkbooks.find((w) => w.id === activeWorkbookId)?.workbook
@@ -304,9 +313,7 @@ export function TitleBar() {
 
   return (
     <header
-      className={`no-print flex h-8 shrink-0 items-center justify-between px-2 text-white select-none transition-colors ${
-        isSheetActive ? 'bg-[#217346]' : 'bg-[#2B579A]'
-      }`}
+      className={`no-print flex h-8 shrink-0 items-center justify-between px-2 text-white select-none transition-colors ${theme.barBg}`}
     >
       {/* Left: Brand + Quick Access Toolbar */}
       <div className="flex items-center gap-1">

@@ -40,6 +40,7 @@ import {
 } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
 import type { VDocumentMetadata, VShape } from '@/types/visio';
 import {
   ALL_OPEN_EXTENSIONS_STRING,
@@ -173,11 +174,20 @@ export function BackstageMenu() {
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
   const clearRememberedStencils = useEditorStore((s) => s.clearRememberedStencils);
   const stencils = useEditorStore((s) => s.stencils);
+  const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const activeMode = useWorkspaceStore((s) => s.activeMode);
+  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
   const createNewSpreadsheet = useWorkspaceStore((s) => s.createNewSpreadsheet);
   const openAnyFileBytes = useWorkspaceStore((s) => s.openAnyFileBytes);
   const isSheetActive = hasOpenWorkbook && activeMode === 'sheet';
+  const shellTheme = resolveShellTheme({
+    hasOpenVisio: hasOpenDocument,
+    hasOpenWorkbook,
+    activeMode,
+    layoutMode,
+  });
+  const theme = SHELL_THEME_CLASSES[shellTheme];
 
   const [section, setSection] = useState<BackstageSection>('new');
   const [saveFormat, setSaveFormat] = useState<VsdxOutputFormat>('vsdx');
@@ -596,11 +606,9 @@ export function BackstageMenu() {
       aria-modal="true"
       aria-label="File Backstage Menu"
     >
-      {/* Left Sidebar: Visio Blue or Excel Green */}
+      {/* Left Sidebar: Neutral Dark Grey, Visio Blue, or Excel Green */}
       <aside
-        className={`flex w-52 shrink-0 flex-col text-white transition-colors ${
-          isSheetActive ? 'bg-[#217346]' : 'bg-[#2B579A]'
-        }`}
+        className={`flex w-52 shrink-0 flex-col text-white transition-colors ${theme.barBg}`}
       >
         <div className="flex h-14 items-center px-3">
           <button
@@ -624,9 +632,7 @@ export function BackstageMenu() {
                 onClick={() => setSection(item.id)}
                 className={`flex items-center gap-2.5 px-5 py-2.5 text-left text-[12px] transition-colors ${
                   active
-                    ? isSheetActive
-                      ? 'bg-[#185A36] font-semibold text-white'
-                      : 'bg-[#1E447E] font-semibold text-white'
+                    ? `${theme.activeNavBg} font-semibold text-white`
                     : 'text-white/90 hover:bg-white/10'
                 }`}
               >

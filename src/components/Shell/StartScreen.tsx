@@ -2,13 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Clock,
-  FilePlus2,
   FileSpreadsheet,
-  FileText,
   FolderOpen,
   Trash2,
   X,
 } from 'lucide-react';
+import { VisioFileIcon } from '@/components/Shell/VisioFileIcon';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import {
@@ -202,7 +201,7 @@ export function StartScreen() {
             }}
             className="flex flex-col items-center justify-center gap-2 rounded border border-[#2B579A] bg-[#2B579A] px-3 py-5 text-white transition-colors hover:bg-[#1E447E] disabled:opacity-60"
           >
-            <FilePlus2 className="h-7 w-7" />
+            <VisioFileIcon className="h-7 w-7" />
             <span className="text-[13px] font-semibold">New Visio Sheet</span>
             <span className="text-[10px] text-white/80">11×17 Landscape</span>
           </button>
@@ -298,7 +297,7 @@ export function StartScreen() {
                     {isSpreadsheetFileName(entry.fileName) ? (
                       <FileSpreadsheet className="h-4 w-4 shrink-0 text-[#217346]" />
                     ) : (
-                      <FileText className="h-4 w-4 shrink-0 text-[#2B579A]" />
+                      <VisioFileIcon className="h-4 w-4 shrink-0 text-[#2B579A]" />
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[12px] font-medium text-[#201F1E]">

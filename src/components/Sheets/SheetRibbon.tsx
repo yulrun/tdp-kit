@@ -29,10 +29,12 @@ import {
   WrapText,
   ZoomIn,
 } from 'lucide-react';
+import { DownloadLatestButton } from '@/components/Shell/DownloadLatestButton';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { SheetRibbonTabId } from '@/types/sheets';
+import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
 
 const SHEET_TABS: Array<{ id: SheetRibbonTabId; label: string }> = [
   { id: 'home', label: 'Home' },
@@ -128,10 +130,12 @@ function RibbonSmallButton({
 }
 
 export function SheetRibbon() {
+  const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const showRibbon = useEditorStore((s) => s.showRibbon);
   const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
   const setShowBackstage = useEditorStore((s) => s.setShowBackstage);
 
+  const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const activeRibbonTab = useSheetStore((s) => s.activeRibbonTab);
   const setActiveRibbonTab = useSheetStore((s) => s.setActiveRibbonTab);
   const showFormulaBar = useSheetStore((s) => s.showFormulaBar);
@@ -143,8 +147,18 @@ export function SheetRibbon() {
   const zoom = useSheetStore((s) => s.zoom);
   const newWorkbook = useSheetStore((s) => s.newWorkbook);
 
+  const activeMode = useWorkspaceStore((s) => s.activeMode);
+  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
   const showSheetInspectorPane = useWorkspaceStore((s) => s.showSheetInspectorPane);
   const toggleSheetInspectorPane = useWorkspaceStore((s) => s.toggleSheetInspectorPane);
+
+  const shellTheme = resolveShellTheme({
+    hasOpenVisio: hasOpenDocument,
+    hasOpenWorkbook,
+    activeMode,
+    layoutMode,
+  });
+  const theme = SHELL_THEME_CLASSES[shellTheme];
 
   const handleTabClick = (tab: SheetRibbonTabId) => {
     setActiveRibbonTab(tab);
@@ -156,12 +170,12 @@ export function SheetRibbon() {
   return (
     <div className="no-print flex shrink-0 flex-col border-b border-[#D2D0CE] bg-[#FAF9F8] select-none">
       {/* Tab Strip */}
-      <div className="flex h-[28px] items-end justify-between border-b border-[#E1DFDD] bg-[#F3F2F1] px-2">
-        <div className="flex items-end gap-0.5">
+      <div className={`flex h-7 items-end justify-between ${theme.barBg} px-1 pt-0.5 text-[12px] transition-colors`}>
+        <div className="flex items-end">
           <button
             type="button"
             onClick={() => setShowBackstage(true)}
-            className="mr-1 flex h-[24px] items-center rounded-t-[3px] bg-[#217346] px-3.5 text-[11.5px] font-medium text-white transition-colors hover:bg-[#185A36]"
+            className={`mr-1 rounded-t ${theme.fileBtn} px-3.5 py-1 leading-none font-medium text-white transition-colors`}
           >
             File
           </button>
@@ -174,10 +188,10 @@ export function SheetRibbon() {
                 type="button"
                 onClick={() => handleTabClick(tab.id)}
                 onDoubleClick={() => toggleViewOption('showRibbon')}
-                className={`relative flex h-[24px] items-center rounded-t-[3px] px-3 text-[11.5px] transition-colors ${
+                className={`px-3.5 py-1 leading-none transition-colors ${
                   isActive
-                    ? 'bg-[#FAF9F8] font-semibold text-[#185A36] shadow-[0_-2px_0_0_#217346_inset]'
-                    : 'text-[#323130] hover:bg-[#E1DFDD]'
+                    ? `rounded-t bg-[#FAF9F8] font-semibold ${theme.activeTabText}`
+                    : 'text-white/90 hover:bg-white/15'
                 }`}
               >
                 {tab.label}
@@ -186,19 +200,22 @@ export function SheetRibbon() {
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={() => toggleViewOption('showRibbon')}
-          title={showRibbon ? 'Collapse the Ribbon (Ctrl+F1)' : 'Expand the Ribbon (Ctrl+F1)'}
-          aria-label={showRibbon ? 'Collapse the Ribbon' : 'Expand the Ribbon'}
-          className="mb-0.5 flex h-5 w-5 items-center justify-center rounded text-[#605E5C] hover:bg-[#E1DFDD] hover:text-[#201F1E]"
-        >
-          {showRibbon ? (
-            <ChevronUp className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5" />
-          )}
-        </button>
+        <div className="ml-auto flex items-center gap-1.5">
+          <DownloadLatestButton />
+          <button
+            type="button"
+            onClick={() => toggleViewOption('showRibbon')}
+            title={showRibbon ? 'Collapse the Ribbon (Ctrl+F1)' : 'Expand the Ribbon (Ctrl+F1)'}
+            aria-label={showRibbon ? 'Collapse the Ribbon' : 'Expand the Ribbon'}
+            className="mb-0.5 flex h-5 w-6 items-center justify-center rounded text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+          >
+            {showRibbon ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Ribbon Content */}
