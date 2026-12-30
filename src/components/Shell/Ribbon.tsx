@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   AlignCenter,
@@ -22,15 +22,13 @@ import {
   BoxSelect,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   Circle,
   ClipboardList,
   ClipboardPaste,
-  Columns2,
   Combine,
   Copy,
   Crosshair,
-  Database,
+  Download,
   FilePlus2,
   FileSpreadsheet,
   FlipHorizontal2,
@@ -75,7 +73,6 @@ import {
   Ungroup,
   Unlink,
   Upload,
-  ZoomIn,
 } from 'lucide-react';
 import { isDimensionShape } from '@/core/document/dimensions';
 import {
@@ -85,6 +82,7 @@ import {
   SHAPE_STYLE_PRESETS,
   VISIO_STANDARD_COLORS,
 } from '@/core/document/factory';
+import { exportDocumentToPdf } from '@/core/formats/print/pdfExport';
 import {
   PAPER_SIZES,
   resolvePaperKindForSize,
@@ -98,6 +96,19 @@ import {
 import { getCharStyleSummaryAtRange } from '@/core/shapesheet/richText';
 import { ColorPalettePicker } from './ColorPalettePicker';
 import {
+  RibbonBody,
+  RibbonColorButton,
+  RibbonDivider,
+  RibbonGroup,
+  RibbonLargeButton,
+  RibbonMiniButton,
+  RibbonPopover,
+  RibbonShowToggle,
+  RibbonSmallButton,
+  RibbonTabStrip,
+  type UnifiedRibbonTabId,
+} from './RibbonPrimitives';
+import {
   useEditorStore,
   type AlignMode,
   type BatchShapeCellPatch,
@@ -106,8 +117,9 @@ import {
 } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import { triggerFallbackDownload } from '@/utils/fileSystemAccess';
 import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
-import type { ActiveTool, RibbonTabId, VDocument, VRow, VShape } from '@/types/visio';
+import type { ActiveTool, VDocument, VRow, VShape } from '@/types/visio';
 
 const PT_TO_IN = 1 / 72;
 
@@ -130,18 +142,6 @@ interface ActivePopoverState {
   id: PopoverId;
   rect: DOMRect;
 }
-
-const TABS: Array<{ id: RibbonTabId; label: string }> = [
-  { id: 'file', label: 'File' },
-  { id: 'home', label: 'Home' },
-  { id: 'insert', label: 'Insert' },
-  { id: 'design', label: 'Design' },
-  { id: 'data', label: 'Data' },
-  { id: 'process', label: 'Process' },
-  { id: 'review', label: 'Review' },
-  { id: 'view', label: 'View' },
-  { id: 'developer', label: 'Developer' },
-];
 
 const QUICK_STYLES = SHAPE_STYLE_PRESETS;
 
@@ -365,7 +365,6 @@ export function Ribbon() {
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const activeMode = useWorkspaceStore((s) => s.activeMode);
   const layoutMode = useWorkspaceStore((s) => s.layoutMode);
-  const toggleSplitMode = useWorkspaceStore((s) => s.toggleSplitMode);
   const shellTheme = resolveShellTheme({
     hasOpenVisio: hasOpenDocument,
     hasOpenWorkbook,
@@ -434,7 +433,6 @@ export function Ribbon() {
 
   const importShapeDataCsv = useEditorStore((s) => s.importShapeDataCsv);
   const validateDiagram = useEditorStore((s) => s.validateDiagram);
-  const diagnostics = useEditorStore((s) => s.diagnostics);
   const applyBooleanOp = useEditorStore((s) => s.applyBooleanOp);
 
   const showRulers = useEditorStore((s) => s.showRulers);
@@ -450,11 +448,10 @@ export function Ribbon() {
   const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
   const setActiveInspectorTab = useEditorStore((s) => s.setActiveInspectorTab);
   const setDialogOpen = useEditorStore((s) => s.setDialogOpen);
-  const setZoom = useEditorStore((s) => s.setZoom);
-  const fitPageToViewport = useEditorStore((s) => s.fitPageToViewport);
   const setStatusMessage = useEditorStore((s) => s.setStatusMessage);
 
   const [popover, setPopover] = useState<ActivePopoverState | null>(null);
+  const [pdfExporting, setPdfExporting] = useState(false);
   const [hyperlinkAddress, setHyperlinkAddress] = useState('');
   const [hyperlinkDesc, setHyperlinkDesc] = useState('');
   const [customTextAngle, setCustomTextAngle] = useState('0');
@@ -1423,9 +1420,21 @@ export function Ribbon() {
       ),
     ) === 1;
 
-  const totalConnectors =
-    activePage?.shapes.filter((s) => s.sheet.cells.ObjType?.numericValue === 2).length ?? 0;
-  const totalPageShapes = activePage?.shapes.length ?? 0;
+  const handleExportPdf = async () => {
+    if (pdfExporting) return;
+    setPdfExporting(true);
+    try {
+      const pdfBytes = await exportDocumentToPdf(doc);
+      const outName = `${(doc.metadata.fileName || 'Drawing1').replace(/\.[^.]+$/, '')}.pdf`;
+      triggerFallbackDownload(new Uint8Array(pdfBytes), outName, 'application/pdf');
+      setStatusMessage('Exported vector PDF.');
+    } catch (err) {
+      setStatusMessage(`PDF export failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPdfExporting(false);
+    }
+  };
+
   const formatPainterActive = formatPainterStyle !== null;
 
   return (
@@ -1459,1204 +1468,1070 @@ export function Ribbon() {
         }}
       />
 
-      {/* Tab Strip (28px) */}
-      <div className={`flex h-7 items-end ${theme.barBg} px-1 pt-0.5 text-[12px] transition-colors`}>
-        {TABS.map((tab) => {
-          const isFile = tab.id === 'file';
-          const isDisabled = !isFile && !hasOpenDocument;
-          const isActive = activeTab === tab.id && (showRibbon || isFile) && !isDisabled;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              disabled={isDisabled}
-              onClick={() => {
-                if (isFile) {
-                  setShowBackstage(true);
-                } else if (!isDisabled) {
-                  setActiveTab(tab.id);
-                  if (!showRibbon) {
-                    toggleViewOption('showRibbon');
-                  }
-                }
-              }}
-              onDoubleClick={() => {
-                if (!isFile && !isDisabled) {
-                  setPopover(null);
-                  toggleViewOption('showRibbon');
-                }
-              }}
-              className={`px-3.5 py-1 leading-none transition-colors ${
-                isFile
-                  ? `mr-1 rounded-t ${theme.fileBtn} font-medium text-white`
-                  : isDisabled
-                    ? 'cursor-not-allowed text-white/40'
-                    : isActive
-                      ? `rounded-t bg-[#F3F2F1] font-semibold ${theme.activeTabText}`
-                      : 'text-white/90 hover:bg-white/15'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-        <div className="ml-auto flex items-center gap-1.5">
-          <button
-            type="button"
-            aria-expanded={showRibbon}
-            aria-label={showRibbon ? 'Collapse Ribbon' : 'Expand Ribbon'}
-            title={showRibbon ? 'Collapse Ribbon (Ctrl+F1)' : 'Expand Ribbon (Ctrl+F1)'}
-            onClick={() => {
-              if (showRibbon) setPopover(null);
-              toggleViewOption('showRibbon');
-            }}
-            className="mb-0.5 flex h-5 w-6 items-center justify-center rounded text-white/85 transition-colors hover:bg-white/15 hover:text-white"
-          >
-            {showRibbon ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </div>
+      {/* Unified Tab Strip (28px) */}
+      <RibbonTabStrip
+        theme={theme}
+        activeTab={activeTab === 'file' ? 'home' : activeTab}
+        showRibbon={showRibbon}
+        disabled={!hasOpenDocument}
+        testIdPrefix="visio"
+        onFileClick={() => setShowBackstage(true)}
+        onTabClick={(tab: UnifiedRibbonTabId) => {
+          setActiveTab(tab);
+          if (!showRibbon) {
+            toggleViewOption('showRibbon');
+          }
+        }}
+        onToggleCollapse={() => {
+          if (showRibbon) setPopover(null);
+          toggleViewOption('showRibbon');
+        }}
+      />
 
-      {/* Ribbon Body (90px) */}
+      {/* Unified Ribbon Body (92px) */}
       {showRibbon && (
-      <div
-        aria-disabled={!hasOpenDocument}
-        className={`flex h-[90px] items-stretch gap-1 overflow-x-auto px-1.5 py-1 ${
-          !hasOpenDocument ? 'pointer-events-none select-none opacity-45 grayscale' : ''
-        }`}
-      >
-        {activeTab === 'home' && (
-          <>
-            {/* Clipboard */}
-            <RibbonGroup title="Clipboard">
-              <RibbonBtn
-                icon={<ClipboardPaste className="h-[18px] w-[18px]" />}
-                label="Paste"
-                title="Paste (Ctrl+V)"
-                disabled={clipboard.length === 0}
-                onClick={() => pasteShapes()}
-                compact
-              />
-              <div className="flex flex-col justify-center gap-0.5">
-                <MiniRibbonBtn
-                  icon={<Scissors className="h-3 w-3" />}
-                  label="Cut"
-                  title="Cut (Ctrl+X)"
-                  disabled={!hasSelection}
-                  onClick={cutSelectedShapes}
+        <RibbonBody disabled={!hasOpenDocument}>
+          {activeTab === 'home' && (
+            <>
+              {/* Clipboard */}
+              <RibbonGroup title="Clipboard">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<ClipboardPaste className="h-[18px] w-[18px]" />}
+                  label="Paste"
+                  title="Paste (Ctrl+V)"
+                  disabled={clipboard.length === 0}
+                  onClick={() => pasteShapes()}
+                  compact
                 />
-                <MiniRibbonBtn
-                  icon={<Copy className="h-3 w-3" />}
-                  label="Copy"
-                  title="Copy (Ctrl+C)"
-                  disabled={!hasSelection}
-                  onClick={copySelectedShapes}
-                />
-                <MiniRibbonBtn
-                  icon={<Paintbrush className="h-3 w-3" />}
-                  label="Painter"
-                  title="Format Painter — copy style to another shape"
-                  active={formatPainterActive}
-                  disabled={!hasSelection && !formatPainterActive}
-                  onClick={() => {
-                    if (formatPainterActive) {
-                      cancelFormatPainter();
-                    } else {
-                      startFormatPainter();
-                    }
-                  }}
-                />
-              </div>
-            </RibbonGroup>
-
-            {/* Tools */}
-            <RibbonGroup title="Tools">
-              <RibbonBtn
-                icon={<MousePointer2 className="h-4 w-4" />}
-                label="Pointer"
-                title="Pointer Tool (Ctrl+1)"
-                active={activeTool === 'pointer'}
-                onClick={() => setActiveTool('pointer')}
-                compact
-              />
-              <RibbonBtn
-                icon={<GitCommitHorizontal className="h-4 w-4" />}
-                label="Connector"
-                title="Connector Tool (Ctrl+3)"
-                active={activeTool === 'connector'}
-                onClick={() => setActiveTool('connector')}
-                compact
-              />
-              <RibbonBtn
-                icon={<Type className="h-4 w-4" />}
-                label="Text"
-                title="Text Tool (Ctrl+2)"
-                active={activeTool === 'text'}
-                onClick={() => setActiveTool('text')}
-                compact
-              />
-              <RibbonBtn
-                icon={<Crosshair className="h-4 w-4" />}
-                label="Conn. Pt"
-                title="Connection Point Tool (Ctrl+Shift+1)"
-                active={activeTool === 'connectionPoint'}
-                onClick={() => setActiveTool('connectionPoint')}
-                compact
-              />
-              <RibbonBtn
-                dataTrigger
-                icon={activeDrawShape ? activeDrawShape.icon : <Square className="h-4 w-4" />}
-                label={
-                  <span className="inline-flex items-center gap-0.5">
-                    {activeDrawShape ? activeDrawShape.shortLabel : 'Shapes'}
-                    <ChevronDown className="h-2.5 w-2.5" />
-                  </span>
-                }
-                title="Drawing Tools (Rectangle, Ellipse, Line, Arc, Freeform)"
-                active={isDrawShapeTool(activeTool) || popover?.id === 'shapes'}
-                onClick={(el) => togglePopover('shapes', el)}
-                compact
-              />
-            </RibbonGroup>
-
-            {/* Font */}
-            <RibbonGroup title="Font" dataTextFormatControl>
-              <div data-text-format-control="true" className="flex flex-col justify-center gap-1">
-                <div className="flex items-center gap-0.5">
-                  <select
-                    aria-label="Font family"
+                <div className="flex flex-col justify-center gap-0.5">
+                  <RibbonMiniButton
+                    theme={theme}
+                    icon={<Scissors className="h-3 w-3" />}
+                    label="Cut"
+                    title="Cut (Ctrl+X)"
                     disabled={!hasSelection}
-                    value={String(currentFontId)}
-                    onChange={(e) => setFontFamily(Number(e.target.value))}
-                    className="h-[22px] w-[92px] rounded border border-[#C8C6C4] bg-white px-1 text-[11px] text-[#201F1E] outline-none focus:border-[#2B579A] disabled:bg-[#F3F2F1] disabled:text-[#8A8886]"
-                  >
-                    {faceEntries.map(([id, family]) => (
-                      <option key={id} value={id}>
-                        {family}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Font size"
+                    onClick={cutSelectedShapes}
+                  />
+                  <RibbonMiniButton
+                    theme={theme}
+                    icon={<Copy className="h-3 w-3" />}
+                    label="Copy"
+                    title="Copy (Ctrl+C)"
                     disabled={!hasSelection}
-                    value={String(currentFontSizePt)}
-                    onChange={(e) => setFontSizePt(Number(e.target.value))}
-                    className="h-[22px] w-[46px] rounded border border-[#C8C6C4] bg-white px-0.5 text-[11px] text-[#201F1E] outline-none focus:border-[#2B579A] disabled:bg-[#F3F2F1] disabled:text-[#8A8886]"
-                  >
-                    {fontSizeOptions.map((pt) => (
-                      <option key={pt} value={pt}>
-                        {pt}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    title="Increase Font Size"
-                    disabled={!hasSelection}
-                    onMouseDown={(e) => {
-                      if (editingTextShapeId !== null) e.preventDefault();
-                    }}
-                    onClick={() => stepFontSize(1)}
-                    className="flex h-[22px] w-[22px] items-center justify-center rounded border border-transparent text-[11px] font-semibold text-[#201F1E] hover:bg-[#E1DFDD] disabled:opacity-40"
-                  >
-                    A<sup className="text-[8px] leading-none">+</sup>
-                  </button>
-                  <button
-                    type="button"
-                    title="Decrease Font Size"
-                    disabled={!hasSelection}
-                    onMouseDown={(e) => {
-                      if (editingTextShapeId !== null) e.preventDefault();
-                    }}
-                    onClick={() => stepFontSize(-1)}
-                    className="flex h-[22px] w-[22px] items-center justify-center rounded border border-transparent text-[11px] font-semibold text-[#201F1E] hover:bg-[#E1DFDD] disabled:opacity-40"
-                  >
-                    A<sup className="text-[8px] leading-none">−</sup>
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-0.5">
-                  <IconToggleBtn
-                    title="Bold (Ctrl+B)"
-                    active={(currentCharStyleBits & 1) !== 0}
-                    disabled={!hasSelection}
-                    onMouseDown={(e) => {
-                      if (editingTextShapeId !== null) e.preventDefault();
-                    }}
-                    onClick={() => toggleFontStyleBit(1)}
-                  >
-                    <Bold className="h-3.5 w-3.5" />
-                  </IconToggleBtn>
-                  <IconToggleBtn
-                    title="Italic (Ctrl+I)"
-                    active={(currentCharStyleBits & 2) !== 0}
-                    disabled={!hasSelection}
-                    onMouseDown={(e) => {
-                      if (editingTextShapeId !== null) e.preventDefault();
-                    }}
-                    onClick={() => toggleFontStyleBit(2)}
-                  >
-                    <Italic className="h-3.5 w-3.5" />
-                  </IconToggleBtn>
-                  <IconToggleBtn
-                    title="Underline (Ctrl+U)"
-                    active={(currentCharStyleBits & 4) !== 0}
-                    disabled={!hasSelection}
-                    onMouseDown={(e) => {
-                      if (editingTextShapeId !== null) e.preventDefault();
-                    }}
-                    onClick={() => toggleFontStyleBit(4)}
-                  >
-                    <Underline className="h-3.5 w-3.5" />
-                  </IconToggleBtn>
-                  <span className="mx-0.5 h-4 w-px bg-[#D2D0CE]" />
-                  <button
-                    type="button"
-                    data-ribbon-trigger="true"
-                    data-text-format-control="true"
-                    title="Font Color"
-                    disabled={!hasSelection}
-                    onMouseDown={(e) => {
-                      if (editingTextShapeId !== null) e.preventDefault();
-                    }}
-                    onClick={(e) => togglePopover('fontColor', e.currentTarget)}
-                    className={`flex h-[24px] items-center gap-0.5 rounded border px-1.5 transition-colors disabled:opacity-40 ${
-                      popover?.id === 'fontColor'
-                        ? 'border-[#2B579A]/45 bg-[#E1ECFA]'
-                        : 'border-transparent hover:bg-[#E1DFDD]'
-                    }`}
-                  >
-                    <span className="flex flex-col items-center leading-none">
-                      <span className="text-[11px] font-bold text-[#201F1E]">A</span>
-                      <span
-                        className="mt-px h-[3px] w-3.5 rounded-[1px]"
-                        style={{ backgroundColor: currentTextColor }}
-                      />
-                    </span>
-                    <ChevronDown className="h-2.5 w-2.5 text-[#605E5C]" />
-                  </button>
-                  <button
-                    type="button"
-                    data-ribbon-trigger="true"
-                    title="Text Background Color / No Fill"
-                    disabled={!hasSelection}
-                    onClick={(e) => togglePopover('textBkgnd', e.currentTarget)}
-                    className={`flex h-[24px] items-center gap-0.5 rounded border px-1.5 transition-colors disabled:opacity-40 ${
-                      popover?.id === 'textBkgnd'
-                        ? 'border-[#2B579A]/45 bg-[#E1ECFA]'
-                        : 'border-transparent hover:bg-[#E1DFDD]'
-                    }`}
-                  >
-                    <span className="flex flex-col items-center leading-none">
-                      <Highlighter className="h-3 w-3 text-[#201F1E]" />
-                      {currentTextBkgnd === null ? (
-                        <span
-                          className="mt-px h-[3px] w-3.5 rounded-[1px] border border-[#8A8886] bg-white"
-                          style={{
-                            backgroundImage:
-                              'linear-gradient(135deg, transparent 35%, #B91C1C 35%, #B91C1C 65%, transparent 65%)',
-                          }}
-                        />
-                      ) : (
-                        <span
-                          className="mt-px h-[3px] w-3.5 rounded-[1px] border border-[#8A8886]/50"
-                          style={{ backgroundColor: currentTextBkgnd }}
-                        />
-                      )}
-                    </span>
-                    <ChevronDown className="h-2.5 w-2.5 text-[#605E5C]" />
-                  </button>
-                </div>
-              </div>
-            </RibbonGroup>
-
-            {/* Paragraph */}
-            <RibbonGroup title="Paragraph">
-              <div className="flex flex-col justify-center gap-1">
-                <div className="flex items-center gap-0.5">
-                  <IconToggleBtn
-                    title="Top Align"
-                    active={hasSelection && currentVertAlign === 0}
-                    disabled={!hasSelection}
-                    onClick={() => setVerticalAlign(0)}
-                  >
-                    <AlignVerticalJustifyStart className="h-3.5 w-3.5" />
-                  </IconToggleBtn>
-                  <IconToggleBtn
-                    title="Middle Align"
-                    active={hasSelection && currentVertAlign === 1}
-                    disabled={!hasSelection}
-                    onClick={() => setVerticalAlign(1)}
-                  >
-                    <AlignVerticalJustifyCenter className="h-3.5 w-3.5" />
-                  </IconToggleBtn>
-                  <IconToggleBtn
-                    title="Bottom Align"
-                    active={hasSelection && currentVertAlign === 2}
-                    disabled={!hasSelection}
-                    onClick={() => setVerticalAlign(2)}
-                  >
-                    <AlignVerticalJustifyEnd className="h-3.5 w-3.5" />
-                  </IconToggleBtn>
-                </div>
-                <div className="flex items-center gap-0.5">
-                  <IconToggleBtn
-                    title="Align Left"
-                    active={hasSelection && currentHorzAlign === 0}
-                    disabled={!hasSelection}
-                    onClick={() => setHorizontalAlign(0)}
-                  >
-                    <AlignLeft className="h-3.5 w-3.5" />
-                  </IconToggleBtn>
-                  <IconToggleBtn
-                    title="Align Center"
-                    active={hasSelection && currentHorzAlign === 1}
-                    disabled={!hasSelection}
-                    onClick={() => setHorizontalAlign(1)}
-                  >
-                    <AlignCenter className="h-3.5 w-3.5" />
-                  </IconToggleBtn>
-                  <IconToggleBtn
-                    title="Align Right"
-                    active={hasSelection && currentHorzAlign === 2}
-                    disabled={!hasSelection}
-                    onClick={() => setHorizontalAlign(2)}
-                  >
-                    <AlignRight className="h-3.5 w-3.5" />
-                  </IconToggleBtn>
-                  <IconToggleBtn
-                    title="Justify"
-                    active={hasSelection && currentHorzAlign === 3}
-                    disabled={!hasSelection}
-                    onClick={() => setHorizontalAlign(3)}
-                  >
-                    <AlignJustify className="h-3.5 w-3.5" />
-                  </IconToggleBtn>
-                </div>
-              </div>
-              <RibbonBtn
-                dataTrigger
-                icon={
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <path
-                      d="M3 10.5L5.2 3.5H6.4L8.6 10.5M3.8 8.3H7.8"
-                      stroke="currentColor"
-                      strokeWidth="1.25"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d="M11.5 3V12.5M11.5 12.5L9.5 10.5M11.5 12.5L13.5 10.5"
-                      stroke="currentColor"
-                      strokeWidth="1.25"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                }
-                label={
-                  <span className="inline-flex items-center gap-0.5">
-                    Dir <ChevronDown className="h-2.5 w-2.5" />
-                  </span>
-                }
-                title="Text Direction & Rotation"
-                active={
-                  popover?.id === 'textDirection' ||
-                  (hasSelection && currentTextDirMode !== null && currentTextDirMode !== 'horizontal')
-                }
-                disabled={!hasSelection}
-                onClick={(el) => {
-                  setCustomTextAngle(String(currentTxtAngleDeg));
-                  togglePopover('textDirection', el);
-                }}
-                compact
-              />
-            </RibbonGroup>
-
-            {/* Shape Styles */}
-            <RibbonGroup title="Shape Styles">
-              <div className="flex flex-col justify-center gap-1">
-                <div className="flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    data-ribbon-trigger="true"
-                    title="Shape Fill & Transparency"
-                    disabled={!hasSelection}
-                    onClick={(e) => togglePopover('fill', e.currentTarget)}
-                    className={`flex h-[24px] items-center gap-1 rounded-[2px] border px-1.5 text-[11px] leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                      popover?.id === 'fill'
-                        ? 'border-[#2B579A]/45 bg-[#E1ECFA] text-[#2B579A]'
-                        : 'border-transparent text-[#201F1E] hover:bg-[#E1DFDD]'
-                    }`}
-                  >
-                    <span className="flex flex-col items-center">
-                      <PaintBucket className="h-3 w-3" />
-                      <span
-                        className="mt-[1px] h-[2px] w-3 rounded-[1px] border border-black/15"
-                        style={{
-                          backgroundColor: currentFillPattern === 0 ? 'transparent' : currentFillColor,
-                        }}
-                      />
-                    </span>
-                    <span className="whitespace-nowrap">Fill</span>
-                    <ChevronDown className="h-2.5 w-2.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-ribbon-trigger="true"
-                    title="Line Color, Weight, Dashes, Arrows & Rounding"
-                    disabled={!hasSelection}
-                    onClick={(e) => togglePopover('line', e.currentTarget)}
-                    className={`flex h-[24px] items-center gap-1 rounded-[2px] border px-1.5 text-[11px] leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                      popover?.id === 'line'
-                        ? 'border-[#2B579A]/45 bg-[#E1ECFA] text-[#2B579A]'
-                        : 'border-transparent text-[#201F1E] hover:bg-[#E1DFDD]'
-                    }`}
-                  >
-                    <span className="flex flex-col items-center">
-                      <PenLine className="h-3 w-3" />
-                      <span
-                        className="mt-[1px] h-[2px] w-3 rounded-[1px] border border-black/15"
-                        style={{
-                          backgroundColor: currentLinePattern === 0 ? 'transparent' : currentLineColor,
-                        }}
-                      />
-                    </span>
-                    <span className="whitespace-nowrap">Line</span>
-                    <ChevronDown className="h-2.5 w-2.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-ribbon-trigger="true"
-                    title="Shadow & Shape Effects"
-                    disabled={!hasSelection}
-                    onClick={(e) => togglePopover('effects', e.currentTarget)}
-                    className={`flex h-[24px] items-center gap-1 rounded-[2px] border px-1.5 text-[11px] leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                      popover?.id === 'effects' || (hasSelection && hasShadow)
-                        ? 'border-[#2B579A]/45 bg-[#E1ECFA] text-[#2B579A]'
-                        : 'border-transparent text-[#201F1E] hover:bg-[#E1DFDD]'
-                    }`}
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span className="whitespace-nowrap">Effects</span>
-                    <ChevronDown className="h-2.5 w-2.5" />
-                  </button>
-                </div>
-                <div className="flex items-center gap-0.5">
-                  {QUICK_STYLES.map((swatch) => (
-                    <button
-                      key={swatch.label}
-                      type="button"
-                      disabled={!hasSelection}
-                      title={swatch.label}
-                      aria-label={swatch.label}
-                      onClick={() =>
-                        applyQuickStyle(swatch.fill, swatch.line, swatch.text, swatch.label)
+                    onClick={copySelectedShapes}
+                  />
+                  <RibbonMiniButton
+                    theme={theme}
+                    icon={<Paintbrush className="h-3 w-3" />}
+                    label="Painter"
+                    title="Format Painter — copy style to another shape"
+                    active={formatPainterActive}
+                    disabled={!hasSelection && !formatPainterActive}
+                    onClick={() => {
+                      if (formatPainterActive) {
+                        cancelFormatPainter();
+                      } else {
+                        startFormatPainter();
                       }
-                      className="flex h-[22px] w-[26px] items-center justify-center rounded-[2px] border text-[9px] font-semibold transition-transform hover:scale-105 disabled:opacity-40 disabled:hover:scale-100"
-                      style={{
-                        backgroundColor: swatch.fill,
-                        borderColor: swatch.line,
-                        color: swatch.text,
+                    }}
+                  />
+                </div>
+              </RibbonGroup>
+
+              {/* Tools */}
+              <RibbonGroup title="Tools">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<MousePointer2 className="h-[18px] w-[18px]" />}
+                  label="Pointer"
+                  title="Pointer Tool (Ctrl+1)"
+                  active={activeTool === 'pointer'}
+                  onClick={() => setActiveTool('pointer')}
+                  compact
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<GitCommitHorizontal className="h-[18px] w-[18px]" />}
+                  label="Connector"
+                  title="Connector Tool (Ctrl+3)"
+                  active={activeTool === 'connector'}
+                  onClick={() => setActiveTool('connector')}
+                  compact
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Type className="h-[18px] w-[18px]" />}
+                  label="Text"
+                  title="Text Tool (Ctrl+2)"
+                  active={activeTool === 'text'}
+                  onClick={() => setActiveTool('text')}
+                  compact
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Crosshair className="h-[18px] w-[18px]" />}
+                  label="Conn. Pt"
+                  title="Connection Point Tool (Ctrl+Shift+1)"
+                  active={activeTool === 'connectionPoint'}
+                  onClick={() => setActiveTool('connectionPoint')}
+                  compact
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  dataTrigger
+                  icon={activeDrawShape ? activeDrawShape.icon : <Square className="h-[18px] w-[18px]" />}
+                  label={
+                    <span className="inline-flex items-center gap-0.5">
+                      {activeDrawShape ? activeDrawShape.shortLabel : 'Shapes'}
+                      <ChevronDown className="h-2.5 w-2.5" />
+                    </span>
+                  }
+                  title="Drawing Tools (Rectangle, Ellipse, Line, Arc, Freeform)"
+                  active={isDrawShapeTool(activeTool) || popover?.id === 'shapes'}
+                  onClick={(el) => togglePopover('shapes', el)}
+                  compact
+                />
+              </RibbonGroup>
+
+              {/* Insert */}
+              <RibbonGroup title="Insert">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<ImageIcon className="h-[18px] w-[18px]" />}
+                  label="Picture"
+                  title="Insert image file from disk"
+                  onClick={() => imageInputRef.current?.click()}
+                  compact
+                />
+                <div className="flex flex-col justify-center gap-0.5">
+                  <RibbonMiniButton
+                    theme={theme}
+                    icon={<Type className="h-3 w-3" />}
+                    label="Text Box"
+                    title="Insert Text Box"
+                    onClick={() => insertPresetShape('textbox')}
+                  />
+                  <RibbonMiniButton
+                    theme={theme}
+                    icon={<BoxSelect className="h-3 w-3" />}
+                    label="Container"
+                    title="Insert Container"
+                    onClick={() => insertPresetShape('container')}
+                  />
+                  <RibbonMiniButton
+                    theme={theme}
+                    dataTrigger
+                    icon={<MessageSquarePlus className="h-3 w-3" />}
+                    label={
+                      stencils.some((st) => st.id === 'builtin-callouts' && st.masters.length > 0) ? (
+                        <span className="inline-flex items-center gap-0.5">
+                          Callout <ChevronDown className="h-2.5 w-2.5" />
+                        </span>
+                      ) : (
+                        'Callout'
+                      )
+                    }
+                    title="Insert Callout"
+                    active={popover?.id === 'callout'}
+                    onClick={(el) => {
+                      const calloutStencil = stencils.find((st) => st.id === 'builtin-callouts');
+                      if (calloutStencil && calloutStencil.masters.length > 0) {
+                        togglePopover('callout', el);
+                      } else {
+                        insertPresetShape('callout');
+                      }
+                    }}
+                  />
+                </div>
+                <div className="flex flex-col justify-center gap-0.5">
+                  <RibbonMiniButton
+                    theme={theme}
+                    icon={<StickyNote className="h-3 w-3" />}
+                    label="Comment"
+                    title="Insert New Comment"
+                    onClick={() => insertPresetShape('note')}
+                  />
+                  <RibbonMiniButton
+                    theme={theme}
+                    dataTrigger
+                    icon={<Link2 className="h-3 w-3" />}
+                    label={
+                      <span className="inline-flex items-center gap-0.5">
+                        Hyperlink <ChevronDown className="h-2.5 w-2.5" />
+                      </span>
+                    }
+                    title="Insert hyperlink on selected shape"
+                    disabled={!primaryShape}
+                    active={popover?.id === 'hyperlink'}
+                    onClick={(el) => togglePopover('hyperlink', el)}
+                  />
+                </div>
+              </RibbonGroup>
+
+              {/* Font */}
+              <RibbonGroup title="Font">
+                <div data-text-format-control="true" className="flex flex-col justify-center gap-1">
+                  <div className="flex items-center gap-0.5">
+                    <select
+                      aria-label="Font family"
+                      disabled={!hasSelection}
+                      value={String(currentFontId)}
+                      onChange={(e) => setFontFamily(Number(e.target.value))}
+                      className="h-[22px] w-[96px] rounded border border-[#C8C6C4] bg-white px-1 text-[10.5px] text-[#201F1E] outline-none focus:border-[#2B579A] disabled:bg-[#F3F2F1] disabled:text-[#8A8886]"
+                    >
+                      {faceEntries.map(([id, family]) => (
+                        <option key={id} value={id}>
+                          {family}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Font size"
+                      disabled={!hasSelection}
+                      value={String(currentFontSizePt)}
+                      onChange={(e) => setFontSizePt(Number(e.target.value))}
+                      className="h-[22px] w-[44px] rounded border border-[#C8C6C4] bg-white px-0.5 text-[10.5px] text-[#201F1E] outline-none focus:border-[#2B579A] disabled:bg-[#F3F2F1] disabled:text-[#8A8886]"
+                    >
+                      {fontSizeOptions.map((pt) => (
+                        <option key={pt} value={pt}>
+                          {pt}
+                        </option>
+                      ))}
+                    </select>
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Increase Font Size"
+                      disabled={!hasSelection}
+                      onMouseDown={(e) => {
+                        if (editingTextShapeId !== null) e.preventDefault();
+                      }}
+                      onClick={() => stepFontSize(1)}
+                      className="font-semibold"
+                    >
+                      A<sup className="text-[8px] leading-none">+</sup>
+                    </RibbonSmallButton>
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Decrease Font Size"
+                      disabled={!hasSelection}
+                      onMouseDown={(e) => {
+                        if (editingTextShapeId !== null) e.preventDefault();
+                      }}
+                      onClick={() => stepFontSize(-1)}
+                      className="font-semibold"
+                    >
+                      A<sup className="text-[8px] leading-none">−</sup>
+                    </RibbonSmallButton>
+                  </div>
+
+                  <div className="flex items-center gap-0.5">
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Bold (Ctrl+B)"
+                      active={(currentCharStyleBits & 1) !== 0}
+                      disabled={!hasSelection}
+                      onMouseDown={(e) => {
+                        if (editingTextShapeId !== null) e.preventDefault();
+                      }}
+                      onClick={() => toggleFontStyleBit(1)}
+                    >
+                      <Bold className="h-3.5 w-3.5" />
+                    </RibbonSmallButton>
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Italic (Ctrl+I)"
+                      active={(currentCharStyleBits & 2) !== 0}
+                      disabled={!hasSelection}
+                      onMouseDown={(e) => {
+                        if (editingTextShapeId !== null) e.preventDefault();
+                      }}
+                      onClick={() => toggleFontStyleBit(2)}
+                    >
+                      <Italic className="h-3.5 w-3.5" />
+                    </RibbonSmallButton>
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Underline (Ctrl+U)"
+                      active={(currentCharStyleBits & 4) !== 0}
+                      disabled={!hasSelection}
+                      onMouseDown={(e) => {
+                        if (editingTextShapeId !== null) e.preventDefault();
+                      }}
+                      onClick={() => toggleFontStyleBit(4)}
+                    >
+                      <Underline className="h-3.5 w-3.5" />
+                    </RibbonSmallButton>
+                    <RibbonDivider />
+                    <RibbonColorButton
+                      theme={theme}
+                      dataTextFormatControl
+                      icon={<span className="text-[11px] font-bold leading-none text-[#201F1E]">A</span>}
+                      color={currentTextColor}
+                      title="Font Color"
+                      active={popover?.id === 'fontColor'}
+                      disabled={!hasSelection}
+                      onMouseDown={(e) => {
+                        if (editingTextShapeId !== null) e.preventDefault();
+                      }}
+                      onClick={(el) => togglePopover('fontColor', el)}
+                    />
+                    <RibbonColorButton
+                      theme={theme}
+                      icon={<Highlighter className="h-3.5 w-3.5 text-[#201F1E]" />}
+                      color={currentTextBkgnd}
+                      title="Text Background Color / No Fill"
+                      active={popover?.id === 'textBkgnd'}
+                      disabled={!hasSelection}
+                      onClick={(el) => togglePopover('textBkgnd', el)}
+                    />
+                  </div>
+                </div>
+              </RibbonGroup>
+
+              {/* Alignment */}
+              <RibbonGroup title="Alignment">
+                <div className="flex flex-col justify-center gap-1">
+                  <div className="flex items-center gap-0.5">
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Top Align"
+                      active={hasSelection && currentVertAlign === 0}
+                      disabled={!hasSelection}
+                      onClick={() => setVerticalAlign(0)}
+                    >
+                      <AlignVerticalJustifyStart className="h-3.5 w-3.5" />
+                    </RibbonSmallButton>
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Middle Align"
+                      active={hasSelection && currentVertAlign === 1}
+                      disabled={!hasSelection}
+                      onClick={() => setVerticalAlign(1)}
+                    >
+                      <AlignVerticalJustifyCenter className="h-3.5 w-3.5" />
+                    </RibbonSmallButton>
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Bottom Align"
+                      active={hasSelection && currentVertAlign === 2}
+                      disabled={!hasSelection}
+                      onClick={() => setVerticalAlign(2)}
+                    >
+                      <AlignVerticalJustifyEnd className="h-3.5 w-3.5" />
+                    </RibbonSmallButton>
+                    <RibbonDivider />
+                    <RibbonSmallButton
+                      theme={theme}
+                      dataTrigger
+                      title="Text Direction & Rotation"
+                      active={
+                        popover?.id === 'textDirection' ||
+                        (hasSelection &&
+                          currentTextDirMode !== null &&
+                          currentTextDirMode !== 'horizontal')
+                      }
+                      disabled={!hasSelection}
+                      onClick={(el) => {
+                        setCustomTextAngle(String(currentTxtAngleDeg));
+                        togglePopover('textDirection', el);
                       }}
                     >
-                      Aa
+                      <span className="inline-flex items-center gap-0.5 text-[10px]">
+                        Dir <ChevronDown className="h-2.5 w-2.5" />
+                      </span>
+                    </RibbonSmallButton>
+                  </div>
+                  <div className="flex items-center gap-0.5">
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Align Left"
+                      active={hasSelection && currentHorzAlign === 0}
+                      disabled={!hasSelection}
+                      onClick={() => setHorizontalAlign(0)}
+                    >
+                      <AlignLeft className="h-3.5 w-3.5" />
+                    </RibbonSmallButton>
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Align Center"
+                      active={hasSelection && currentHorzAlign === 1}
+                      disabled={!hasSelection}
+                      onClick={() => setHorizontalAlign(1)}
+                    >
+                      <AlignCenter className="h-3.5 w-3.5" />
+                    </RibbonSmallButton>
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Align Right"
+                      active={hasSelection && currentHorzAlign === 2}
+                      disabled={!hasSelection}
+                      onClick={() => setHorizontalAlign(2)}
+                    >
+                      <AlignRight className="h-3.5 w-3.5" />
+                    </RibbonSmallButton>
+                    <RibbonSmallButton
+                      theme={theme}
+                      title="Justify"
+                      active={hasSelection && currentHorzAlign === 3}
+                      disabled={!hasSelection}
+                      onClick={() => setHorizontalAlign(3)}
+                    >
+                      <AlignJustify className="h-3.5 w-3.5" />
+                    </RibbonSmallButton>
+                  </div>
+                </div>
+              </RibbonGroup>
+
+              {/* Styles */}
+              <RibbonGroup title="Styles">
+                <div className="flex flex-col justify-center gap-1">
+                  <div className="flex items-center gap-0.5">
+                    <RibbonSmallButton
+                      theme={theme}
+                      dataTrigger
+                      title="Shape Fill & Transparency"
+                      active={popover?.id === 'fill'}
+                      disabled={!hasSelection}
+                      onClick={(el) => togglePopover('fill', el)}
+                    >
+                      <span className="flex flex-col items-center">
+                        <PaintBucket className="h-3 w-3" />
+                        <span
+                          className="mt-[1px] h-[2px] w-3 rounded-[1px] border border-black/15"
+                          style={{
+                            backgroundColor: currentFillPattern === 0 ? 'transparent' : currentFillColor,
+                          }}
+                        />
+                      </span>
+                      <span className="text-[10.5px] whitespace-nowrap">Fill</span>
+                      <ChevronDown className="h-2.5 w-2.5" />
+                    </RibbonSmallButton>
+                    <RibbonSmallButton
+                      theme={theme}
+                      dataTrigger
+                      title="Line Color, Weight, Dashes, Arrows & Rounding"
+                      active={popover?.id === 'line'}
+                      disabled={!hasSelection}
+                      onClick={(el) => togglePopover('line', el)}
+                    >
+                      <span className="flex flex-col items-center">
+                        <PenLine className="h-3 w-3" />
+                        <span
+                          className="mt-[1px] h-[2px] w-3 rounded-[1px] border border-black/15"
+                          style={{
+                            backgroundColor: currentLinePattern === 0 ? 'transparent' : currentLineColor,
+                          }}
+                        />
+                      </span>
+                      <span className="text-[10.5px] whitespace-nowrap">Line</span>
+                      <ChevronDown className="h-2.5 w-2.5" />
+                    </RibbonSmallButton>
+                    <RibbonSmallButton
+                      theme={theme}
+                      dataTrigger
+                      title="Shadow & Shape Effects"
+                      active={popover?.id === 'effects' || (hasSelection && hasShadow)}
+                      disabled={!hasSelection}
+                      onClick={(el) => togglePopover('effects', el)}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span className="text-[10.5px] whitespace-nowrap">Effects</span>
+                      <ChevronDown className="h-2.5 w-2.5" />
+                    </RibbonSmallButton>
+                  </div>
+                  <div className="flex items-center gap-0.5">
+                    {QUICK_STYLES.map((swatch) => (
+                      <button
+                        key={swatch.label}
+                        type="button"
+                        disabled={!hasSelection}
+                        title={swatch.label}
+                        aria-label={swatch.label}
+                        onClick={() =>
+                          applyQuickStyle(swatch.fill, swatch.line, swatch.text, swatch.label)
+                        }
+                        className="flex h-[22px] w-[24px] items-center justify-center rounded-[2px] border text-[9px] font-semibold transition-transform hover:scale-105 disabled:opacity-40 disabled:hover:scale-100"
+                        style={{
+                          backgroundColor: swatch.fill,
+                          borderColor: swatch.line,
+                          color: swatch.text,
+                        }}
+                      >
+                        Aa
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </RibbonGroup>
+
+              {/* Arrange */}
+              <RibbonGroup title="Arrange">
+                <div className="flex items-center gap-0.5">
+                  <RibbonLargeButton
+                    theme={theme}
+                    dataTrigger
+                    icon={<AlignCenterHorizontal className="h-[18px] w-[18px]" />}
+                    label={
+                      <span className="inline-flex items-center gap-0.5">
+                        Align <ChevronDown className="h-2.5 w-2.5" />
+                      </span>
+                    }
+                    disabled={!hasMultiSelection}
+                    active={popover?.id === 'align'}
+                    title="Align selected shapes (select 2+)"
+                    onClick={(el) => togglePopover('align', el)}
+                    compact
+                  />
+                  <RibbonLargeButton
+                    theme={theme}
+                    dataTrigger
+                    icon={<AlignHorizontalSpaceAround className="h-[18px] w-[18px]" />}
+                    label={
+                      <span className="inline-flex items-center gap-0.5">
+                        Dist. <ChevronDown className="h-2.5 w-2.5" />
+                      </span>
+                    }
+                    disabled={selectedShapeIds.length < 3}
+                    active={popover?.id === 'distribute'}
+                    title="Distribute selected shapes (select 3+)"
+                    onClick={(el) => togglePopover('distribute', el)}
+                    compact
+                  />
+
+                  <div className="grid grid-cols-2 gap-0.5">
+                    <RibbonMiniButton
+                      theme={theme}
+                      icon={<ArrowUpToLine className="h-3 w-3" />}
+                      label="Front"
+                      disabled={!hasSelection}
+                      onClick={() => reorderSelectedShapes('front')}
+                    />
+                    <RibbonMiniButton
+                      theme={theme}
+                      icon={<ArrowDownToLine className="h-3 w-3" />}
+                      label="Back"
+                      disabled={!hasSelection}
+                      onClick={() => reorderSelectedShapes('back')}
+                    />
+                    <RibbonMiniButton
+                      theme={theme}
+                      icon={<Group className="h-3 w-3" />}
+                      label="Group"
+                      title="Group (Ctrl+G)"
+                      disabled={!hasMultiSelection}
+                      onClick={groupSelectedShapes}
+                    />
+                    <RibbonMiniButton
+                      theme={theme}
+                      icon={<Ungroup className="h-3 w-3" />}
+                      label="Ungrp"
+                      title="Ungroup (Ctrl+Shift+U)"
+                      disabled={!hasSelection}
+                      onClick={ungroupSelectedShapes}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-0.5">
+                    <RibbonMiniButton
+                      theme={theme}
+                      icon={<RotateCw className="h-3 w-3" />}
+                      label="CW"
+                      title="Rotate 90° Clockwise"
+                      disabled={!hasSelection}
+                      onClick={() => rotateSelectedShapes90('cw')}
+                    />
+                    <RibbonMiniButton
+                      theme={theme}
+                      icon={<RotateCcw className="h-3 w-3" />}
+                      label="CCW"
+                      title="Rotate 90° Counter-Clockwise"
+                      disabled={!hasSelection}
+                      onClick={() => rotateSelectedShapes90('ccw')}
+                    />
+                    <RibbonMiniButton
+                      theme={theme}
+                      icon={<FlipHorizontal2 className="h-3 w-3" />}
+                      label="Flip H"
+                      title="Flip Horizontal"
+                      disabled={!hasSelection}
+                      onClick={() => flipSelectedShapes('x')}
+                    />
+                    <RibbonMiniButton
+                      theme={theme}
+                      icon={<FlipVertical2 className="h-3 w-3" />}
+                      label="Flip V"
+                      title="Flip Vertical"
+                      disabled={!hasSelection}
+                      onClick={() => flipSelectedShapes('y')}
+                    />
+                  </div>
+
+                  <RibbonDivider className="h-10" />
+                  <RibbonLargeButton
+                    theme={theme}
+                    icon={<Layers className="h-[18px] w-[18px]" />}
+                    label="Layers"
+                    title="Manage Layers"
+                    onClick={() => setDialogOpen('layers', true)}
+                    compact
+                  />
+                </div>
+              </RibbonGroup>
+            </>
+          )}
+
+          {activeTab === 'tools' && (
+            <>
+              {/* Cleanup & Recolor */}
+              <RibbonGroup title="Cleanup & Recolor">
+                <div className="flex items-center gap-1.5">
+                  <div className="flex flex-col gap-0.5">
+                    <RibbonMiniButton
+                      theme={theme}
+                      icon={
+                        <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                          <svg width="10" height="13" viewBox="0 0 22 28" aria-hidden="true">
+                            <path
+                              d="M1 1 H15 L21 7 V27 H1 Z"
+                              fill="#FFFFFF"
+                              stroke="#2B579A"
+                              strokeWidth="1.6"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M15 1 V7 H21"
+                              fill="#D6E4F7"
+                              stroke="#2B579A"
+                              strokeWidth="1.4"
+                              strokeLinejoin="round"
+                            />
+                            <line x1="5" y1="11" x2="17" y2="11" stroke="#7EA3D1" strokeWidth="1.3" />
+                            <line x1="5" y1="16" x2="17" y2="16" stroke="#7EA3D1" strokeWidth="1.3" />
+                            <line x1="5" y1="21" x2="13" y2="21" stroke="#7EA3D1" strokeWidth="1.3" />
+                          </svg>
+                          <Sparkles
+                            className="absolute -bottom-0.5 -right-0.5 h-2 w-2 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
+                            strokeWidth={2.3}
+                          />
+                        </span>
+                      }
+                      label="Sanitize Sheet"
+                      title="Sanitize Stencil Colouring: freezes Installing/Removing/Verification colours across the entire active sheet to their current values, then removes those actions and the IsFor* flags."
+                      onClick={() => sanitizeStencilColouring()}
+                    />
+                    <RibbonMiniButton
+                      theme={theme}
+                      icon={
+                        <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                          <LayoutGrid className="h-3 w-3 text-[#2B579A]" strokeWidth={1.8} />
+                          <Sparkles
+                            className="absolute -bottom-0.5 -right-0.5 h-2 w-2 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
+                            strokeWidth={2.3}
+                          />
+                        </span>
+                      }
+                      label="Sanitize Stencils"
+                      title="Sanitize Stencil Colouring on every opened (non built-in) stencil. Export the stencil afterwards to save the result."
+                      onClick={() => sanitizeOpenStencilsColouring()}
+                    />
+                    <button
+                      type="button"
+                      title="Clear Master Linking: removes all saved master stencil data (visio/masters/masters.xml) from the currently opened sheet and detaches shapes while preserving their appearance and data."
+                      onClick={() => setConfirmClearMastersOpen(true)}
+                      className="flex h-[19px] items-center gap-1 rounded-[3px] px-1.5 text-[10.5px] leading-none font-medium whitespace-nowrap text-[#A4262C] transition-colors hover:bg-[#FDE7E9]"
+                    >
+                      <Unlink className="h-3 w-3 shrink-0" strokeWidth={1.9} />
+                      <span>Clear Master Linking</span>
                     </button>
+                  </div>
+
+                  <div className="flex flex-col gap-1 border-l border-[#E1DFDD] pl-1.5">
+                    <div className="flex h-6 items-center gap-1">
+                      <span className="text-[10px] font-medium text-[#605E5C]">From</span>
+                      <select
+                        aria-label="Recolor from style"
+                        value={recolorFrom}
+                        onChange={(e) => setRecolorFrom(e.target.value)}
+                        className="h-6 rounded-[2px] border border-[#C8C6C4] bg-white px-1 text-[10.5px] text-[#323130] outline-none focus:border-[#2B579A]"
+                      >
+                        {QUICK_STYLES.map((s) => (
+                          <option key={s.label} value={s.label}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-[10px] text-[#605E5C]">→</span>
+                      <select
+                        aria-label="Recolor to style"
+                        value={recolorTo}
+                        onChange={(e) => setRecolorTo(e.target.value)}
+                        className="h-6 rounded-[2px] border border-[#C8C6C4] bg-white px-1 text-[10.5px] text-[#323130] outline-none focus:border-[#2B579A]"
+                      >
+                        {QUICK_STYLES.map((s) => (
+                          <option key={s.label} value={s.label}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        title={`Recolor all "${recolorFrom}" shapes on the active sheet to "${recolorTo}"`}
+                        onClick={() => recolorShapesByStyle(recolorFrom, recolorTo)}
+                        className="flex h-6 items-center gap-1 rounded-[2px] border border-[#C8C6C4] bg-white px-1.5 text-[10.5px] font-medium text-[#2B579A] hover:border-[#2B579A] hover:bg-[#E1ECFA]"
+                      >
+                        <Paintbrush className="h-3 w-3" />
+                        <span>Recolor</span>
+                      </button>
+                    </div>
+
+                    <div className="flex h-6 items-center gap-1">
+                      <span className="text-[10px] font-medium text-[#605E5C]">Color</span>
+                      <select
+                        aria-label="Remove by style color"
+                        value={removeStyleLabel}
+                        onChange={(e) => setRemoveStyleLabel(e.target.value)}
+                        className="h-6 flex-1 rounded-[2px] border border-[#C8C6C4] bg-white px-1 text-[10.5px] text-[#323130] outline-none focus:border-[#2B579A]"
+                      >
+                        {QUICK_STYLES.map((s) => (
+                          <option key={s.label} value={s.label}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        title={`Delete all "${removeStyleLabel}" shapes on the active sheet`}
+                        onClick={() => removeShapesByStyle(removeStyleLabel)}
+                        className="flex h-6 items-center gap-1 rounded-[2px] border border-[#C8C6C4] bg-white px-1.5 text-[10.5px] font-medium text-[#A4262C] hover:border-[#A4262C]/60 hover:bg-[#FDE7E9]"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Remove by Color</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </RibbonGroup>
+
+              {/* Diagram & Routing */}
+              <RibbonGroup title="Diagram & Routing">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<CheckCircle2 className="h-[18px] w-[18px] text-[#107C10]" />}
+                  label="Check Diagram"
+                  title="Validate Diagram"
+                  onClick={handleValidate}
+                />
+                <div className="flex flex-col justify-center gap-0.5">
+                  {CONNECTOR_STYLES.map((opt) => (
+                    <RibbonMiniButton
+                      key={opt.id}
+                      theme={theme}
+                      icon={<GitCommitHorizontal className="h-3 w-3" />}
+                      label={opt.label}
+                      active={connectorStyle === opt.id}
+                      onClick={() => setConnectorStyle(opt.id)}
+                    />
                   ))}
                 </div>
-              </div>
-            </RibbonGroup>
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<LayoutGrid className="h-[18px] w-[18px]" />}
+                  label="Re-Layout"
+                  title="Re-Layout Active Page"
+                  onClick={reLayoutActivePage}
+                />
+              </RibbonGroup>
 
-            {/* Tooling */}
-            <RibbonGroup title="Tooling">
-              <div className="flex items-center gap-1.5">
-                {/* Stacked compact Sanitize & Master Linking buttons */}
-                <div className="flex flex-col gap-0.5">
-                  <button
-                    type="button"
-                    title="Sanitize Stencil Colouring: freezes Installing/Removing/Verification colours across the entire active sheet to their current values, then removes those actions and the IsFor* flags."
-                    onClick={() => sanitizeStencilColouring()}
-                    className="flex h-[18px] items-center gap-1 rounded-[2px] border border-transparent px-1.5 text-[10.5px] font-medium text-[#323130] hover:border-[#C8C6C4] hover:bg-[#EDEBE9]"
-                  >
-                    <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                      <svg width="10" height="13" viewBox="0 0 22 28" aria-hidden="true">
-                        <path
-                          d="M1 1 H15 L21 7 V27 H1 Z"
-                          fill="#FFFFFF"
-                          stroke="#2B579A"
-                          strokeWidth="1.6"
-                          strokeLinejoin="round"
-                        />
-                        <path
-                          d="M15 1 V7 H21"
-                          fill="#D6E4F7"
-                          stroke="#2B579A"
-                          strokeWidth="1.4"
-                          strokeLinejoin="round"
-                        />
-                        <line x1="5" y1="11" x2="17" y2="11" stroke="#7EA3D1" strokeWidth="1.3" />
-                        <line x1="5" y1="16" x2="17" y2="16" stroke="#7EA3D1" strokeWidth="1.3" />
-                        <line x1="5" y1="21" x2="13" y2="21" stroke="#7EA3D1" strokeWidth="1.3" />
-                      </svg>
-                      <Sparkles
-                        className="absolute -bottom-0.5 -right-0.5 h-2 w-2 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
-                        strokeWidth={2.3}
-                      />
-                    </span>
-                    <span className="whitespace-nowrap">Sanitize Sheet</span>
-                  </button>
-                  <button
-                    type="button"
-                    title="Sanitize Stencil Colouring on every opened (non built-in) stencil. Export the stencil afterwards to save the result."
-                    onClick={() => sanitizeOpenStencilsColouring()}
-                    className="flex h-[18px] items-center gap-1 rounded-[2px] border border-transparent px-1.5 text-[10.5px] font-medium text-[#323130] hover:border-[#C8C6C4] hover:bg-[#EDEBE9]"
-                  >
-                    <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                      <LayoutGrid className="h-3 w-3 text-[#2B579A]" strokeWidth={1.8} />
-                      <Sparkles
-                        className="absolute -bottom-0.5 -right-0.5 h-2 w-2 text-[#D97706] drop-shadow-[0_0_1px_#ffffff]"
-                        strokeWidth={2.3}
-                      />
-                    </span>
-                    <span className="whitespace-nowrap">Sanitize Stencils</span>
-                  </button>
-                  <button
-                    type="button"
-                    title="Clear Master Linking: removes all saved master stencil data (visio/masters/masters.xml) from the currently opened sheet and detaches shapes while preserving their appearance and data."
-                    onClick={() => setConfirmClearMastersOpen(true)}
-                    className="flex h-[18px] items-center gap-1 rounded-[2px] border border-transparent px-1.5 text-[10.5px] font-medium text-[#A4262C] hover:border-[#A4262C]/40 hover:bg-[#FDE7E9]"
-                  >
-                    <Unlink className="h-3 w-3 shrink-0" strokeWidth={1.9} />
-                    <span className="whitespace-nowrap">Clear Master Linking</span>
-                  </button>
-                </div>
-
-                {/* Color-based tools: Recolor & Remove by Color */}
-                <div className="flex flex-col gap-1 border-l border-[#E1DFDD] pl-1.5">
-                  <div className="flex h-6 items-center gap-1">
-                    <span className="text-[10px] font-medium text-[#605E5C]">From</span>
-                    <select
-                      aria-label="Recolor from style"
-                      value={recolorFrom}
-                      onChange={(e) => setRecolorFrom(e.target.value)}
-                      className="h-6 rounded-[2px] border border-[#C8C6C4] bg-white px-1 text-[10.5px] text-[#323130] outline-none focus:border-[#2B579A]"
-                    >
-                      {QUICK_STYLES.map((s) => (
-                        <option key={s.label} value={s.label}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                    <span className="text-[10px] text-[#605E5C]">→</span>
-                    <select
-                      aria-label="Recolor to style"
-                      value={recolorTo}
-                      onChange={(e) => setRecolorTo(e.target.value)}
-                      className="h-6 rounded-[2px] border border-[#C8C6C4] bg-white px-1 text-[10.5px] text-[#323130] outline-none focus:border-[#2B579A]"
-                    >
-                      {QUICK_STYLES.map((s) => (
-                        <option key={s.label} value={s.label}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      title={`Recolor all "${recolorFrom}" shapes on the active sheet to "${recolorTo}"`}
-                      onClick={() => recolorShapesByStyle(recolorFrom, recolorTo)}
-                      className="flex h-6 items-center gap-1 rounded-[2px] border border-[#C8C6C4] bg-white px-1.5 text-[10.5px] font-medium text-[#2B579A] hover:border-[#2B579A] hover:bg-[#E1ECFA]"
-                    >
-                      <Paintbrush className="h-3 w-3" />
-                      <span>Recolor</span>
-                    </button>
-                  </div>
-
-                  <div className="flex h-6 items-center gap-1">
-                    <span className="text-[10px] font-medium text-[#605E5C]">Color</span>
-                    <select
-                      aria-label="Remove by style color"
-                      value={removeStyleLabel}
-                      onChange={(e) => setRemoveStyleLabel(e.target.value)}
-                      className="h-6 flex-1 rounded-[2px] border border-[#C8C6C4] bg-white px-1 text-[10.5px] text-[#323130] outline-none focus:border-[#2B579A]"
-                    >
-                      {QUICK_STYLES.map((s) => (
-                        <option key={s.label} value={s.label}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      title={`Delete all "${removeStyleLabel}" shapes on the active sheet`}
-                      onClick={() => removeShapesByStyle(removeStyleLabel)}
-                      className="flex h-6 items-center gap-1 rounded-[2px] border border-[#C8C6C4] bg-white px-1.5 text-[10.5px] font-medium text-[#A4262C] hover:border-[#A4262C]/60 hover:bg-[#FDE7E9]"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      <span>Remove by Color</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </RibbonGroup>
-
-            {/* Arrange */}
-            <RibbonGroup title="Arrange">
-              <div className="flex items-center gap-0.5">
-                <RibbonBtn
-                  dataTrigger
-                  icon={<AlignCenterHorizontal className="h-4 w-4" />}
-                  label={
-                    <span className="inline-flex items-center gap-0.5">
-                      Align <ChevronDown className="h-2.5 w-2.5" />
-                    </span>
-                  }
+              {/* Shape Operations */}
+              <RibbonGroup title="Shape Operations">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Combine className="h-[18px] w-[18px]" />}
+                  label="Union"
+                  title="Boolean Union (Select 2+ Shapes)"
                   disabled={!hasMultiSelection}
-                  active={popover?.id === 'align'}
-                  title="Align selected shapes (select 2+)"
-                  onClick={(el) => togglePopover('align', el)}
+                  onClick={() => applyBooleanOp('union')}
                   compact
                 />
-                <RibbonBtn
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Layers className="h-[18px] w-[18px]" />}
+                  label="Combine"
+                  title="Boolean Combine (Select 2+ Shapes)"
+                  disabled={!hasMultiSelection}
+                  onClick={() => applyBooleanOp('combine')}
+                  compact
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<LayoutGrid className="h-[18px] w-[18px]" />}
+                  label="Fragment"
+                  title="Boolean Fragment (Select 2+ Shapes)"
+                  disabled={!hasMultiSelection}
+                  onClick={() => applyBooleanOp('fragment')}
+                  compact
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<BoxSelect className="h-[18px] w-[18px]" />}
+                  label="Intersect"
+                  title="Boolean Intersect (Select 2+ Shapes)"
+                  disabled={!hasMultiSelection}
+                  onClick={() => applyBooleanOp('intersect')}
+                  compact
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Scissors className="h-[18px] w-[18px]" />}
+                  label="Subtract"
+                  title="Boolean Subtract (Select 2+ Shapes)"
+                  disabled={!hasMultiSelection}
+                  onClick={() => applyBooleanOp('subtract')}
+                  compact
+                />
+              </RibbonGroup>
+
+              {/* Data */}
+              <RibbonGroup title="Data">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<ClipboardList className="h-[18px] w-[18px]" />}
+                  label="Data Field"
+                  disabled={!primaryShape}
+                  title="Add a Shape Data property field to selected shape"
+                  onClick={handleInsertShapeDataField}
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Upload className="h-[18px] w-[18px]" />}
+                  label="Import CSV"
+                  title="Import CSV rows into matching Shape Data fields"
+                  onClick={() => csvInputRef.current?.click()}
+                />
+              </RibbonGroup>
+
+              {/* Advanced */}
+              <RibbonGroup title="Advanced">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Lock className="h-[18px] w-[18px]" />}
+                  label="Protection"
+                  disabled={!primaryShape}
+                  title="Shape Protection"
+                  onClick={() => setDialogOpen('protection', true)}
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Table2 className="h-[18px] w-[18px]" />}
+                  label="ShapeSheet"
+                  title="Toggle ShapeSheet (Shift+F2)"
+                  active={showShapeSheet}
+                  onClick={() => toggleViewOption('showShapeSheet')}
+                />
+              </RibbonGroup>
+            </>
+          )}
+
+          {activeTab === 'view' && (
+            <>
+              {/* Page Setup */}
+              <RibbonGroup title="Page Setup">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<SlidersHorizontal className="h-[18px] w-[18px]" />}
+                  label="Page Setup"
+                  title="Page Setup"
+                  onClick={() => setDialogOpen('pageSetup', true)}
+                />
+                <div className="flex flex-col justify-center gap-0.5">
+                  <RibbonMiniButton
+                    theme={theme}
+                    icon={<Square className="h-3 w-3 scale-x-75" />}
+                    label="Portrait"
+                    title="Set Portrait Orientation"
+                    active={!isLandscapePage}
+                    onClick={() => handleSetOrientation('portrait')}
+                  />
+                  <RibbonMiniButton
+                    theme={theme}
+                    icon={<Square className="h-3 w-3 scale-y-75" />}
+                    label="Landscape"
+                    title="Set Landscape Orientation"
+                    active={isLandscapePage}
+                    onClick={() => handleSetOrientation('landscape')}
+                  />
+                </div>
+                <RibbonLargeButton
+                  theme={theme}
                   dataTrigger
-                  icon={<AlignHorizontalSpaceAround className="h-4 w-4" />}
+                  icon={<FileSpreadsheet className="h-[18px] w-[18px]" />}
                   label={
                     <span className="inline-flex items-center gap-0.5">
-                      Dist. <ChevronDown className="h-2.5 w-2.5" />
+                      Size <ChevronDown className="h-2.5 w-2.5" />
                     </span>
                   }
-                  disabled={selectedShapeIds.length < 3}
-                  active={popover?.id === 'distribute'}
-                  title="Distribute selected shapes (select 3+)"
-                  onClick={(el) => togglePopover('distribute', el)}
+                  title="Choose Paper Size"
+                  active={popover?.id === 'size'}
+                  onClick={(el) => togglePopover('size', el)}
                   compact
                 />
-
-                <div className="grid grid-cols-2 gap-0.5">
-                  <MiniRibbonBtn
-                    icon={<ArrowUpToLine className="h-3 w-3" />}
-                    label="Front"
-                    disabled={!hasSelection}
-                    onClick={() => reorderSelectedShapes('front')}
-                  />
-                  <MiniRibbonBtn
-                    icon={<ArrowDownToLine className="h-3 w-3" />}
-                    label="Back"
-                    disabled={!hasSelection}
-                    onClick={() => reorderSelectedShapes('back')}
-                  />
-                  <MiniRibbonBtn
-                    icon={<Group className="h-3 w-3" />}
-                    label="Group"
-                    title="Group (Ctrl+G)"
-                    disabled={!hasMultiSelection}
-                    onClick={groupSelectedShapes}
-                  />
-                  <MiniRibbonBtn
-                    icon={<Ungroup className="h-3 w-3" />}
-                    label="Ungrp"
-                    title="Ungroup (Ctrl+Shift+U)"
-                    disabled={!hasSelection}
-                    onClick={ungroupSelectedShapes}
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-0.5">
-                  <MiniRibbonBtn
-                    icon={<RotateCw className="h-3 w-3" />}
-                    label="CW"
-                    title="Rotate 90° Clockwise"
-                    disabled={!hasSelection}
-                    onClick={() => rotateSelectedShapes90('cw')}
-                  />
-                  <MiniRibbonBtn
-                    icon={<RotateCcw className="h-3 w-3" />}
-                    label="CCW"
-                    title="Rotate 90° Counter-Clockwise"
-                    disabled={!hasSelection}
-                    onClick={() => rotateSelectedShapes90('ccw')}
-                  />
-                  <MiniRibbonBtn
-                    icon={<FlipHorizontal2 className="h-3 w-3" />}
-                    label="Flip H"
-                    title="Flip Horizontal"
-                    disabled={!hasSelection}
-                    onClick={() => flipSelectedShapes('x')}
-                  />
-                  <MiniRibbonBtn
-                    icon={<FlipVertical2 className="h-3 w-3" />}
-                    label="Flip V"
-                    title="Flip Vertical"
-                    disabled={!hasSelection}
-                    onClick={() => flipSelectedShapes('y')}
-                  />
-                </div>
-              </div>
-            </RibbonGroup>
-
-            {/* Layers */}
-            <RibbonGroup title="Layers">
-              <RibbonBtn
-                icon={<Layers className="h-4 w-4" />}
-                label="Layers"
-                title="Manage Layers"
-                onClick={() => setDialogOpen('layers', true)}
-                compact
-              />
-            </RibbonGroup>
-          </>
-        )}
-
-        {activeTab === 'insert' && (
-          <>
-            <RibbonGroup title="Pages">
-              <RibbonBtn
-                icon={<FilePlus2 className="h-4 w-4" />}
-                label="Blank Page"
-                onClick={() => addPage()}
-              />
-              <RibbonBtn
-                icon={<Layers className="h-4 w-4" />}
-                label="Background"
-                onClick={() =>
-                  addPage({
-                    isBackground: true,
-                    name: `VBackground-${doc.pages.filter((p) => p.isBackground).length + 1}`,
-                  })
-                }
-              />
-            </RibbonGroup>
-
-            <RibbonGroup title="Illustrations">
-              <RibbonBtn
-                icon={<ImageIcon className="h-4 w-4 text-[#2B579A]" />}
-                label="Picture"
-                title="Insert image file from disk"
-                onClick={() => imageInputRef.current?.click()}
-              />
-              <RibbonBtn
-                icon={<GitCommitHorizontal className="h-4 w-4" />}
-                label="Connector"
-                title="Connector Tool (Ctrl+3)"
-                active={activeTool === 'connector'}
-                onClick={() => setActiveTool('connector')}
-              />
-            </RibbonGroup>
-
-            <RibbonGroup title="Diagram Parts">
-              <RibbonBtn
-                icon={<BoxSelect className="h-4 w-4" />}
-                label="Container"
-                onClick={() => insertPresetShape('container')}
-              />
-              <RibbonBtn
-                dataTrigger
-                icon={<MessageSquarePlus className="h-4 w-4" />}
-                label={
-                  stencils.some((st) => st.id === 'builtin-callouts' && st.masters.length > 0) ? (
+                <RibbonLargeButton
+                  theme={theme}
+                  dataTrigger
+                  icon={<Layers className="h-[18px] w-[18px]" />}
+                  label={
                     <span className="inline-flex items-center gap-0.5">
-                      Callout <ChevronDown className="h-2.5 w-2.5" />
+                      Backgrounds <ChevronDown className="h-2.5 w-2.5" />
                     </span>
-                  ) : (
-                    'Callout'
-                  )
-                }
-                active={popover?.id === 'callout'}
-                onClick={(el) => {
-                  const calloutStencil = stencils.find((st) => st.id === 'builtin-callouts');
-                  if (calloutStencil && calloutStencil.masters.length > 0) {
-                    togglePopover('callout', el);
-                  } else {
-                    insertPresetShape('callout');
                   }
-                }}
-              />
-            </RibbonGroup>
-
-            <RibbonGroup title="Text, Links & Data">
-              <RibbonBtn
-                icon={<Type className="h-4 w-4" />}
-                label="Text Box"
-                onClick={() => insertPresetShape('textbox')}
-              />
-              <RibbonBtn
-                dataTrigger
-                icon={<Link2 className="h-4 w-4 text-[#2B579A]" />}
-                label={
-                  <span className="inline-flex items-center gap-0.5">
-                    Hyperlink <ChevronDown className="h-2.5 w-2.5" />
-                  </span>
-                }
-                title="Insert hyperlink on selected shape"
-                disabled={!primaryShape}
-                active={popover?.id === 'hyperlink'}
-                onClick={(el) => togglePopover('hyperlink', el)}
-              />
-              <RibbonBtn
-                icon={<ClipboardList className="h-4 w-4" />}
-                label="Data Field"
-                disabled={!primaryShape}
-                title="Add a Shape Data property field to selected shape"
-                onClick={handleInsertShapeDataField}
-              />
-            </RibbonGroup>
-          </>
-        )}
-
-        {activeTab === 'design' && (
-          <>
-            <RibbonGroup title="Page Setup">
-              <RibbonBtn
-                icon={<SlidersHorizontal className="h-4 w-4" />}
-                label="Page Setup"
-                onClick={() => setDialogOpen('pageSetup', true)}
-              />
-              <div className="flex flex-col justify-center gap-0.5">
-                <MiniRibbonBtn
-                  icon={<Square className="h-3 w-3 scale-x-75" />}
-                  label="Portrait"
-                  title="Set Portrait Orientation"
-                  active={!isLandscapePage}
-                  onClick={() => handleSetOrientation('portrait')}
+                  title="Assign Background Page"
+                  active={popover?.id === 'backgrounds'}
+                  onClick={(el) => togglePopover('backgrounds', el)}
+                  compact
                 />
-                <MiniRibbonBtn
-                  icon={<Square className="h-3 w-3 scale-y-75" />}
-                  label="Landscape"
-                  title="Set Landscape Orientation"
-                  active={isLandscapePage}
-                  onClick={() => handleSetOrientation('landscape')}
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Maximize2 className="h-[18px] w-[18px]" />}
+                  label="Auto-Size"
+                  title={`Toggle Page Auto-Size (${activeAutoSize ? 'ON' : 'OFF'})`}
+                  active={activeAutoSize}
+                  onClick={handleToggleAutoSize}
+                  compact
                 />
-              </div>
-              <RibbonBtn
-                dataTrigger
-                icon={<FileSpreadsheet className="h-4 w-4" />}
-                label={
-                  <span className="inline-flex items-center gap-0.5">
-                    Size <ChevronDown className="h-2.5 w-2.5" />
-                  </span>
-                }
-                title="Choose Paper Size"
-                active={popover?.id === 'size'}
-                onClick={(el) => togglePopover('size', el)}
-              />
-              <RibbonBtn
-                dataTrigger
-                icon={<Layers className="h-4 w-4" />}
-                label={
-                  <span className="inline-flex items-center gap-0.5">
-                    Backgrounds <ChevronDown className="h-2.5 w-2.5" />
-                  </span>
-                }
-                title="Assign Background Page"
-                active={popover?.id === 'backgrounds'}
-                onClick={(el) => togglePopover('backgrounds', el)}
-              />
-              <RibbonBtn
-                icon={<Maximize2 className="h-4 w-4" />}
-                label="Auto-Size"
-                title={`Toggle Page Auto-Size (${activeAutoSize ? 'ON' : 'OFF'})`}
-                active={activeAutoSize}
-                onClick={handleToggleAutoSize}
-              />
-            </RibbonGroup>
-
-            <RibbonGroup title="Quick Styles">
-              <div className="flex flex-wrap items-center gap-0.5 pt-0.5">
-                {QUICK_STYLES.map((swatch) => (
-                  <button
-                    key={swatch.label}
-                    type="button"
-                    disabled={!hasSelection}
-                    title={swatch.label}
-                    aria-label={swatch.label}
+                <div className="flex flex-col justify-center gap-0.5">
+                  <RibbonMiniButton
+                    theme={theme}
+                    icon={<FilePlus2 className="h-3 w-3" />}
+                    label="Blank Page"
+                    title="Insert Blank Page"
+                    onClick={() => addPage()}
+                  />
+                  <RibbonMiniButton
+                    theme={theme}
+                    icon={<Layers className="h-3 w-3" />}
+                    label="Bg Page"
+                    title="Insert Background Page"
                     onClick={() =>
-                      applyQuickStyle(swatch.fill, swatch.line, swatch.text, swatch.label)
+                      addPage({
+                        isBackground: true,
+                        name: `VBackground-${doc.pages.filter((p) => p.isBackground).length + 1}`,
+                      })
                     }
-                    className="flex h-5 w-7 items-center justify-center rounded border text-[9px] font-semibold disabled:opacity-40"
-                    style={{
-                      backgroundColor: swatch.fill,
-                      borderColor: swatch.line,
-                      color: swatch.text,
-                    }}
-                  >
-                    Aa
-                  </button>
-                ))}
-              </div>
-            </RibbonGroup>
+                  />
+                </div>
+              </RibbonGroup>
 
-            <RibbonGroup title="Layout">
-              <div className="flex flex-col gap-0.5">
-                {CONNECTOR_STYLES.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setConnectorStyle(opt.id)}
-                    className={`rounded px-2 py-0.5 text-left text-[10px] ${
-                      connectorStyle === opt.id
-                        ? 'bg-[#E1ECFA] font-semibold text-[#2B579A]'
-                        : 'text-[#323130] hover:bg-[#E1DFDD]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-              <RibbonBtn
-                icon={<LayoutGrid className="h-4 w-4" />}
-                label="Re-Layout"
-                onClick={reLayoutActivePage}
-              />
-            </RibbonGroup>
-          </>
-        )}
-
-        {activeTab === 'data' && (
-          <>
-            <RibbonGroup title="External Data">
-              <RibbonBtn
-                icon={<Upload className="h-4 w-4" />}
-                label="Import CSV"
-                title="Import CSV rows into matching Shape Data fields"
-                onClick={() => csvInputRef.current?.click()}
-              />
-            </RibbonGroup>
-            <RibbonGroup title="Show / Hide">
-              <RibbonBtn
-                icon={<Database className="h-4 w-4" />}
-                label="Shape Data"
-                onClick={() => {
-                  if (!showInspectorPane) toggleViewOption('showInspectorPane');
-                  setActiveInspectorTab('shapeDetails');
-                }}
-              />
-            </RibbonGroup>
-          </>
-        )}
-
-        {activeTab === 'process' && (
-          <>
-            <RibbonGroup title="Diagram Validation">
-              <RibbonBtn
-                icon={<CheckCircle2 className="h-4 w-4 text-[#107C10]" />}
-                label="Check Diagram"
-                onClick={handleValidate}
-              />
-            </RibbonGroup>
-            <RibbonGroup title="Connector Style">
-              {CONNECTOR_STYLES.map((opt) => (
-                <RibbonBtn
-                  key={opt.id}
-                  icon={<GitCommitHorizontal className="h-4 w-4" />}
-                  label={opt.label}
-                  active={connectorStyle === opt.id}
-                  onClick={() => setConnectorStyle(opt.id)}
+              {/* Print & Export */}
+              <RibbonGroup title="Print & Export">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Printer className="h-[18px] w-[18px]" />}
+                  label="Print Preview"
+                  title="Print Preview (Ctrl+P)"
+                  onClick={() => setDialogOpen('printPreview', true)}
                 />
-              ))}
-            </RibbonGroup>
-          </>
-        )}
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Download className="h-[18px] w-[18px]" />}
+                  label="Export PDF"
+                  title="Export active diagram to vector PDF"
+                  disabled={pdfExporting}
+                  onClick={() => void handleExportPdf()}
+                />
+              </RibbonGroup>
 
-        {activeTab === 'review' && (
-          <>
-            <RibbonGroup title="Comments">
-              <RibbonBtn
-                icon={<StickyNote className="h-4 w-4 text-[#B45309]" />}
-                label="New Comment"
-                onClick={() => insertPresetShape('note')}
-              />
-            </RibbonGroup>
-            <RibbonGroup title="Statistics & Diagnostics">
-              <div className="flex items-center gap-3 px-2 py-1 text-[11px] text-[#323130]">
-                <div>
-                  <div className="text-[10px] text-[#605E5C]">Shapes</div>
-                  <div className="font-semibold">{totalPageShapes}</div>
+              {/* Show */}
+              <RibbonGroup title="Show">
+                <div className="grid grid-cols-2 gap-x-1 gap-y-0.5">
+                  <RibbonShowToggle
+                    theme={theme}
+                    label="Ruler"
+                    checked={showRulers}
+                    icon={<Ruler className="h-3 w-3" />}
+                    onClick={() => toggleViewOption('showRulers')}
+                  />
+                  <RibbonShowToggle
+                    theme={theme}
+                    label="Page Breaks"
+                    checked={showPageBreaks}
+                    icon={<Printer className="h-3 w-3" />}
+                    onClick={() => toggleViewOption('showPageBreaks')}
+                  />
+                  <RibbonShowToggle
+                    theme={theme}
+                    label="Grid"
+                    checked={showGrid}
+                    icon={<Grid3x3 className="h-3 w-3" />}
+                    onClick={() => toggleViewOption('showGrid')}
+                  />
+                  <RibbonShowToggle
+                    theme={theme}
+                    label="Margins"
+                    checked={showPageMargins}
+                    icon={<Frame className="h-3 w-3" />}
+                    title="Show Page Margin Border"
+                    onClick={() => toggleViewOption('showPageMargins')}
+                  />
+                  <RibbonShowToggle
+                    theme={theme}
+                    label="Guides"
+                    checked={showGuides}
+                    icon={<Palette className="h-3 w-3" />}
+                    onClick={() => toggleViewOption('showGuides')}
+                  />
+                  <RibbonShowToggle
+                    theme={theme}
+                    label="Conn. Pts"
+                    checked={showConnectionPoints}
+                    icon={<Crosshair className="h-3 w-3" />}
+                    onClick={() => toggleViewOption('showConnectionPoints')}
+                  />
                 </div>
-                <div>
-                  <div className="text-[10px] text-[#605E5C]">Connectors</div>
-                  <div className="font-semibold">{totalConnectors}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] text-[#605E5C]">Warnings</div>
-                  <div
-                    className={`font-semibold ${
-                      diagnostics.length > 0 ? 'text-[#B45309]' : 'text-[#107C10]'
-                    }`}
-                  >
-                    {diagnostics.length}
-                  </div>
-                </div>
-              </div>
-              <RibbonBtn
-                icon={<FileSpreadsheet className="h-4 w-4" />}
-                label="Explorer"
-                onClick={() => {
-                  if (!showInspectorPane) toggleViewOption('showInspectorPane');
-                  setActiveInspectorTab('panExplorer');
-                  window.dispatchEvent(new CustomEvent('openvisio:expand-explorer'));
-                }}
-              />
-            </RibbonGroup>
-          </>
-        )}
+              </RibbonGroup>
 
-        {activeTab === 'view' && (
-          <>
-            <RibbonGroup title="Show">
-              <RibbonBtn
-                icon={<Ruler className="h-4 w-4" />}
-                label="Ruler"
-                active={showRulers}
-                onClick={() => toggleViewOption('showRulers')}
-              />
-              <RibbonBtn
-                icon={<Grid3x3 className="h-4 w-4" />}
-                label="Grid"
-                active={showGrid}
-                onClick={() => toggleViewOption('showGrid')}
-              />
-              <RibbonBtn
-                icon={<Palette className="h-4 w-4" />}
-                label="Guides"
-                active={showGuides}
-                onClick={() => toggleViewOption('showGuides')}
-              />
-              <RibbonBtn
-                icon={<Printer className="h-4 w-4" />}
-                label="Page Breaks"
-                active={showPageBreaks}
-                onClick={() => toggleViewOption('showPageBreaks')}
-              />
-              <RibbonBtn
-                icon={<Frame className="h-4 w-4" />}
-                label="Margins"
-                title="Show Page Margin Border"
-                active={showPageMargins}
-                onClick={() => toggleViewOption('showPageMargins')}
-              />
-              <RibbonBtn
-                icon={<Crosshair className="h-4 w-4" />}
-                label="Conn. Pts"
-                active={showConnectionPoints}
-                onClick={() => toggleViewOption('showConnectionPoints')}
-              />
-            </RibbonGroup>
-
-            <RibbonGroup title="Task Panes">
-              <RibbonBtn
-                icon={<Columns2 className="h-4 w-4" />}
-                label="Split View"
-                title="Toggle Split View: Visio | Sheets (Ctrl+Alt+S)"
-                active={layoutMode === 'split'}
-                onClick={toggleSplitMode}
-              />
-              <RibbonBtn
-                icon={<PanelLeft className="h-4 w-4" />}
-                label="Shapes"
-                active={showStencilPane}
-                onClick={() => toggleViewOption('showStencilPane')}
-              />
-              <RibbonBtn
-                icon={<PanelRight className="h-4 w-4" />}
-                label="Inspectors"
-                active={showInspectorPane}
-                onClick={() => toggleViewOption('showInspectorPane')}
-              />
-              <RibbonBtn
-                icon={<Table2 className="h-4 w-4" />}
-                label="ShapeSheet"
-                active={showShapeSheet}
-                onClick={() => toggleViewOption('showShapeSheet')}
-              />
-            </RibbonGroup>
-
-            <RibbonGroup title="Visual Aids">
-              <RibbonBtn
-                icon={<Magnet className="h-4 w-4" />}
-                label="Snap & Glue"
-                onClick={() => setDialogOpen('visualAids', true)}
-              />
-            </RibbonGroup>
-
-            <RibbonGroup title="Zoom">
-              <RibbonBtn
-                icon={<Maximize2 className="h-4 w-4" />}
-                label="Fit Page"
-                title="Fit Page (Ctrl+Shift+W)"
-                onClick={() => fitPageToViewport()}
-              />
-              <RibbonBtn
-                icon={<ZoomIn className="h-4 w-4" />}
-                label="100%"
-                onClick={() => setZoom(1)}
-              />
-            </RibbonGroup>
-          </>
-        )}
-
-        {activeTab === 'developer' && (
-          <>
-            <RibbonGroup title="Shape Design">
-              <RibbonBtn
-                icon={<Table2 className="h-4 w-4" />}
-                label="ShapeSheet"
-                title="Toggle ShapeSheet (Shift+F2)"
-                active={showShapeSheet}
-                onClick={() => toggleViewOption('showShapeSheet')}
-              />
-              <RibbonBtn
-                icon={<Lock className="h-4 w-4" />}
-                label="Protection"
-                disabled={!primaryShape}
-                onClick={() => setDialogOpen('protection', true)}
-              />
-              <RibbonBtn
-                icon={<Crosshair className="h-4 w-4" />}
-                label="Add Conn. Pt"
-                active={activeTool === 'connectionPoint'}
-                onClick={() => setActiveTool('connectionPoint')}
-              />
-            </RibbonGroup>
-
-            <RibbonGroup title="Operations (Select 2+ Shapes)">
-              <RibbonBtn
-                icon={<Combine className="h-4 w-4" />}
-                label="Union"
-                disabled={!hasMultiSelection}
-                onClick={() => applyBooleanOp('union')}
-              />
-              <RibbonBtn
-                icon={<Layers className="h-4 w-4" />}
-                label="Combine"
-                disabled={!hasMultiSelection}
-                onClick={() => applyBooleanOp('combine')}
-              />
-              <RibbonBtn
-                icon={<LayoutGrid className="h-4 w-4" />}
-                label="Fragment"
-                disabled={!hasMultiSelection}
-                onClick={() => applyBooleanOp('fragment')}
-              />
-              <RibbonBtn
-                icon={<BoxSelect className="h-4 w-4" />}
-                label="Intersect"
-                disabled={!hasMultiSelection}
-                onClick={() => applyBooleanOp('intersect')}
-              />
-              <RibbonBtn
-                icon={<Scissors className="h-4 w-4" />}
-                label="Subtract"
-                disabled={!hasMultiSelection}
-                onClick={() => applyBooleanOp('subtract')}
-              />
-            </RibbonGroup>
-          </>
-        )}
-      </div>
+              {/* Panes & Aids */}
+              <RibbonGroup title="Panes & Aids">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<PanelLeft className="h-[18px] w-[18px]" />}
+                  label="Shapes"
+                  active={showStencilPane}
+                  onClick={() => toggleViewOption('showStencilPane')}
+                  compact
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<PanelRight className="h-[18px] w-[18px]" />}
+                  label="Inspector"
+                  active={showInspectorPane}
+                  onClick={() => toggleViewOption('showInspectorPane')}
+                  compact
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Table2 className="h-[18px] w-[18px]" />}
+                  label="ShapeSheet"
+                  active={showShapeSheet}
+                  onClick={() => toggleViewOption('showShapeSheet')}
+                  compact
+                />
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Magnet className="h-[18px] w-[18px]" />}
+                  label="Snap & Glue"
+                  onClick={() => setDialogOpen('visualAids', true)}
+                  compact
+                />
+              </RibbonGroup>
+            </>
+          )}
+        </RibbonBody>
       )}
 
       {/* Viewport-anchored Fixed Popovers (never clipped by ribbon overflow-x-auto) */}
       {popover && (
-        <FixedPopover
+        <RibbonPopover
           ref={popoverRef}
           anchorRect={popover.rect}
           width={
@@ -2729,6 +2604,16 @@ export function Ribbon() {
                 }}
                 onCustomColorChange={(hex) => setTextColor(hex)}
               />
+              <button
+                type="button"
+                onClick={() => {
+                  setTextColor('#000000');
+                  closePopover();
+                }}
+                className="mt-1.5 flex w-full items-center border-t border-[#EDEBE9] pt-1.5 text-left text-[11px] text-[#201F1E] hover:text-[#2B579A]"
+              >
+                Automatic (Black)
+              </button>
             </div>
           )}
 
@@ -3379,7 +3264,7 @@ export function Ribbon() {
               </div>
             </div>
           )}
-        </FixedPopover>
+        </RibbonPopover>
       )}
 
       {confirmClearMastersOpen && (
@@ -3401,34 +3286,6 @@ export function Ribbon() {
 // Sub-components
 // ---------------------------------------------------------------------------
 
-const FixedPopover = forwardRef<
-  HTMLDivElement,
-  { anchorRect: DOMRect; width: number; children: ReactNode }
->(function FixedPopover({ anchorRect, width, children }, ref) {
-  const margin = 8;
-  const maxLeft = Math.max(margin, window.innerWidth - width - margin);
-  const left = Math.min(Math.max(margin, anchorRect.left), maxLeft);
-  const top = Math.min(anchorRect.bottom + 3, Math.max(margin, window.innerHeight - 120));
-  const maxHeight = Math.max(160, window.innerHeight - top - margin);
-
-  return (
-    <div
-      ref={ref}
-      style={{
-        position: 'fixed',
-        top,
-        left,
-        width,
-        maxHeight,
-        zIndex: 50,
-      }}
-      className="overflow-y-auto rounded border border-[#C8C6C4] bg-white shadow-lg"
-    >
-      {children}
-    </div>
-  );
-});
-
 function CustomColorRow({
   value,
   onChange,
@@ -3449,132 +3306,6 @@ function CustomColorRow({
         />
       </span>
     </label>
-  );
-}
-
-function RibbonGroup({
-  title,
-  dataTextFormatControl,
-  children,
-}: {
-  title: string;
-  dataTextFormatControl?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      data-text-format-control={dataTextFormatControl ? 'true' : undefined}
-      className="flex shrink-0 flex-col justify-between border-r border-[#D2D0CE] pr-1 last:border-r-0"
-    >
-      <div className="flex flex-1 items-center gap-0.5">{children}</div>
-      <div className="pt-0.5 text-center text-[10px] leading-none text-[#605E5C]">{title}</div>
-    </div>
-  );
-}
-
-function RibbonBtn({
-  icon,
-  label,
-  title,
-  active,
-  disabled,
-  compact,
-  dataTrigger,
-  onClick,
-}: {
-  icon: ReactNode;
-  label: ReactNode;
-  title?: string;
-  active?: boolean;
-  disabled?: boolean;
-  compact?: boolean;
-  dataTrigger?: boolean;
-  onClick: (el: HTMLButtonElement) => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-ribbon-trigger={dataTrigger ? 'true' : undefined}
-      title={title}
-      disabled={disabled}
-      onClick={(e) => onClick(e.currentTarget)}
-      className={`flex h-[58px] flex-col items-center justify-center rounded py-1 leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-        compact ? 'min-w-[34px] px-0.5 text-[10px]' : 'min-w-[38px] px-1.5 text-[10.5px]'
-      } ${
-        active
-          ? 'border border-[#2B579A]/45 bg-[#E1ECFA] text-[#2B579A]'
-          : 'border border-transparent text-[#201F1E] hover:bg-[#E1DFDD]'
-      }`}
-    >
-      {icon}
-      <span className="mt-1 whitespace-nowrap">{label}</span>
-    </button>
-  );
-}
-
-function MiniRibbonBtn({
-  icon,
-  label,
-  title,
-  active,
-  disabled,
-  onClick,
-}: {
-  icon: ReactNode;
-  label: string;
-  title?: string;
-  active?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      title={title ?? label}
-      disabled={disabled}
-      onClick={onClick}
-      className={`flex items-center gap-1 rounded border px-1 py-0.5 text-[10px] leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-        active
-          ? 'border-[#2B579A]/45 bg-[#E1ECFA] font-medium text-[#2B579A]'
-          : 'border-transparent text-[#201F1E] hover:bg-[#E1DFDD]'
-      }`}
-    >
-      {icon}
-      <span className="whitespace-nowrap">{label}</span>
-    </button>
-  );
-}
-
-function IconToggleBtn({
-  title,
-  active,
-  disabled,
-  onClick,
-  onMouseDown,
-  children,
-}: {
-  title: string;
-  active: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  onMouseDown?: (e: React.MouseEvent<HTMLButtonElement>) => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      disabled={disabled}
-      onMouseDown={onMouseDown}
-      onClick={onClick}
-      className={`rounded border p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-        active
-          ? 'border-[#2B579A]/45 bg-[#E1ECFA] text-[#2B579A]'
-          : 'border-transparent text-[#201F1E] hover:bg-[#E1DFDD]'
-      }`}
-    >
-      {children}
-    </button>
   );
 }
 

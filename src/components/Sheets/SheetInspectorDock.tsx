@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ComponentType } from 'react';
 import {
   AlertTriangle,
   AlignCenter,
@@ -9,9 +9,12 @@ import {
   Bold,
   ChevronsRight,
   Eraser,
+  FileSearch,
   FileSpreadsheet,
   Italic,
+  ListFilter,
   Merge,
+  Paintbrush,
   Plus,
   Strikethrough,
   Trash2,
@@ -27,9 +30,11 @@ import {
   NUMBER_FORMAT_PRESETS,
 } from '@/core/sheets/styleUtils';
 import { getWorksheetUsedBounds } from '@/core/sheets/workbookFactory';
+import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore, type SheetInspectorTabId } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { SConditionalFormatOperator } from '@/types/sheets';
+import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
 import { BorderPickerPanel } from './BorderPickerPanel';
 
 const SWATCHES = [
@@ -109,7 +114,19 @@ export function SheetInspectorDock() {
   const updateDrawingShape = useSheetStore((s) => s.updateDrawingShape);
   const deleteDrawingShape = useSheetStore((s) => s.deleteDrawingShape);
 
+  const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
+  const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
+  const activeMode = useWorkspaceStore((s) => s.activeMode);
+  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
   const toggleSheetInspectorPane = useWorkspaceStore((s) => s.toggleSheetInspectorPane);
+
+  const shellTheme = resolveShellTheme({
+    hasOpenVisio: hasOpenDocument,
+    hasOpenWorkbook,
+    activeMode,
+    layoutMode,
+  });
+  const theme = SHELL_THEME_CLASSES[shellTheme];
 
   const [customFmt, setCustomFmt] = useState('');
   const [cfOp, setCfOp] = useState<SConditionalFormatOperator>('greaterThan');
@@ -172,18 +189,22 @@ export function SheetInspectorDock() {
     else if (single) setSelection(single);
   };
 
-  const tabs: Array<{ id: SheetInspectorTabId; label: string }> = [
-    { id: 'format', label: 'Format' },
-    { id: 'rules', label: 'Rules' },
-    { id: 'audit', label: 'Audit' },
+  const tabs: ReadonlyArray<{
+    id: SheetInspectorTabId;
+    label: string;
+    icon: ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'format', label: 'Format', icon: Paintbrush },
+    { id: 'rules', label: 'Rules', icon: ListFilter },
+    { id: 'audit', label: 'Audit', icon: FileSearch },
   ];
 
   return (
-    <aside className="no-print flex w-[272px] shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8] select-none">
-      {/* Header */}
-      <div className="flex h-[30px] items-center justify-between border-b border-[#D2D0CE] bg-[#F3F2F1] px-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#185A36]">
-          <FileSpreadsheet className="h-3.5 w-3.5 text-[#217346]" />
+    <aside className="no-print flex w-[300px] shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8] select-none">
+      {/* Unified Header */}
+      <div className="flex h-[30px] shrink-0 items-center justify-between border-b border-[#D2D0CE] bg-[#F3F2F1] px-2">
+        <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${theme.accentText}`}>
+          <FileSpreadsheet className={`h-3.5 w-3.5 ${theme.accentIcon}`} />
           <span>Sheet Inspector</span>
         </div>
         <button
@@ -191,28 +212,36 @@ export function SheetInspectorDock() {
           title="Collapse Sheet Inspector"
           aria-label="Collapse Sheet Inspector"
           onClick={toggleSheetInspectorPane}
-          className="flex h-5 w-5 items-center justify-center rounded-[2px] border border-[#C8C6C4] bg-white text-[#605E5C] transition-colors hover:border-[#217346] hover:bg-[#E7F2EB] hover:text-[#185A36]"
+          className={`flex h-5 w-5 items-center justify-center rounded-[2px] border border-[#C8C6C4] bg-white text-[#605E5C] transition-colors ${theme.collapseBtnHover}`}
         >
           <ChevronsRight className="h-3.5 w-3.5" />
         </button>
       </div>
 
-      {/* Tabs */}
-      <div className="flex border-b border-[#D2D0CE] bg-[#F3F2F1] px-1 pt-1 text-[11px]">
-        {tabs.map((tab) => {
-          const active = sheetInspectorTab === tab.id;
+      {/* Unified Icon+Label Tabs */}
+      <div
+        role="tablist"
+        aria-label="Sheet Inspector Panes"
+        className="flex shrink-0 border-b border-[#D2D0CE] bg-[#F3F2F1]"
+      >
+        {tabs.map(({ id, label, icon: Icon }) => {
+          const active = sheetInspectorTab === id;
           return (
             <button
-              key={tab.id}
+              key={id}
               type="button"
-              onClick={() => setSheetInspectorTab(tab.id)}
-              className={`flex-1 rounded-t border-b-2 px-2 py-1 font-medium transition-colors ${
+              role="tab"
+              aria-selected={active}
+              title={label}
+              onClick={() => setSheetInspectorTab(id)}
+              className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-1.5 text-[10px] font-medium leading-tight whitespace-nowrap transition-colors ${
                 active
-                  ? 'border-[#217346] bg-[#FAF9F8] font-semibold text-[#185A36]'
-                  : 'border-transparent text-[#605E5C] hover:text-[#201F1E]'
+                  ? `${theme.accentBorder} bg-white font-semibold ${theme.accentText}`
+                  : 'border-transparent text-[#605E5C] hover:bg-[#EDEBE9] hover:text-[#201F1E]'
               }`}
             >
-              {tab.label}
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{label}</span>
             </button>
           );
         })}

@@ -8,14 +8,7 @@ export type WorkbookSourceFormat = 'new' | 'xlsx' | 'xlsm' | 'xls' | 'ods' | 'cs
 export type SpreadsheetFormat = 'xlsx' | 'xlsm' | 'xls' | 'ods' | 'csv' | 'tsv';
 export type SpreadsheetWritableFormat = 'xlsx' | 'xlsm' | 'ods' | 'csv' | 'tsv';
 
-export type SheetRibbonTabId =
-  | 'home'
-  | 'insert'
-  | 'pageLayout'
-  | 'formulas'
-  | 'data'
-  | 'review'
-  | 'view';
+export type SheetRibbonTabId = 'home' | 'tools' | 'view';
 
 export type SCellValueType = 'empty' | 'string' | 'number' | 'boolean' | 'error';
 

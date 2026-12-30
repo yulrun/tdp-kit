@@ -11,10 +11,11 @@ import {
 } from 'lucide-react';
 import { DownloadLatestButton } from '@/components/Shell/DownloadLatestButton';
 import { exportDocumentToPdf } from '@/core/formats/print/pdfExport';
+import { exportWorkbookToPdf } from '@/core/sheets/formats/print/sheetPrint';
 import { useEditorStore } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
-import { SHELL_THEME_CLASSES } from '@/utils/shellTheme';
+import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
 import {
   deleteAutoSaveSnapshot,
   getAutoSaveSnapshotKey,
@@ -138,12 +139,243 @@ export function TitleBar() {
     }
   };
 
+  const shellTheme = resolveShellTheme({
+    hasOpenVisio: hasOpenDocument,
+    hasOpenWorkbook,
+    activeMode,
+    layoutMode,
+  });
+
   const openBackstageSection = (section: 'info' | 'new' | 'open' | 'save' | 'export') => {
     setShowBackstage(true);
     window.dispatchEvent(new CustomEvent('openvisio:backstage-section', { detail: section }));
   };
 
-  const commands = useMemo<CommandItem[]>(
+  const sheetCommands = useMemo<CommandItem[]>(
+    () => [
+      {
+        id: 'sheet-save',
+        label: 'Save Workbook (.xlsx)',
+        keywords: 'save download xlsx xls workbook file',
+        shortcut: 'Ctrl+S',
+        run: () => void handleQuickSave(),
+      },
+      {
+        id: 'sheet-open',
+        label: 'Open File (.xlsx / .xls / .csv)',
+        keywords: 'open import excel csv tsv ods file',
+        shortcut: 'Ctrl+O',
+        run: () => openBackstageSection('open'),
+      },
+      {
+        id: 'sheet-export-pdf',
+        label: 'Export Workbook PDF',
+        keywords: 'pdf export print workbook vector',
+        run: () => {
+          const wb = useSheetStore
+            .getState()
+            .openWorkbooks.find((w) => w.id === useSheetStore.getState().activeWorkbookId)
+            ?.workbook;
+          if (!wb) return;
+          void (async () => {
+            try {
+              const bytes = await exportWorkbookToPdf(wb);
+              const outName = `${(wb.metadata.fileName || 'Book1').replace(/\.[^.]+$/, '')}.pdf`;
+              triggerFallbackDownload(new Uint8Array(bytes), outName, 'application/pdf');
+              setStatusMessage('Exported workbook PDF.');
+            } catch (err) {
+              setStatusMessage(
+                `PDF export failed: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          })();
+        },
+      },
+      {
+        id: 'sheet-print',
+        label: 'Print Preview',
+        keywords: 'print preview page setup paper margins',
+        shortcut: 'Ctrl+P',
+        run: () => useSheetStore.getState().setShowPrintPreview(true),
+      },
+      {
+        id: 'sheet-find',
+        label: 'Find & Replace',
+        keywords: 'find search replace text cell',
+        shortcut: 'Ctrl+F',
+        run: () => useSheetStore.getState().setShowFindReplace(true, 'find'),
+      },
+      {
+        id: 'sheet-autosum',
+        label: 'AutoSum (SUM)',
+        keywords: 'sum autosum formula total add',
+        shortcut: 'Alt+=',
+        run: () => useSheetStore.getState().autoSumSelection('SUM'),
+      },
+      {
+        id: 'sheet-new-sheet',
+        label: 'New Worksheet',
+        keywords: 'add new sheet tab worksheet',
+        run: () => useSheetStore.getState().addWorksheet(),
+      },
+      {
+        id: 'sheet-insert-row',
+        label: 'Insert Row',
+        keywords: 'insert add row',
+        run: () => {
+          const st = useSheetStore.getState();
+          st.insertRows(st.activeCell.row, 1);
+        },
+      },
+      {
+        id: 'sheet-insert-col',
+        label: 'Insert Column',
+        keywords: 'insert add column col',
+        run: () => {
+          const st = useSheetStore.getState();
+          st.insertCols(st.activeCell.col, 1);
+        },
+      },
+      {
+        id: 'sheet-filter',
+        label: 'Toggle AutoFilter',
+        keywords: 'filter autofilter header sort',
+        run: () => useSheetStore.getState().toggleAutoFilter(),
+      },
+      {
+        id: 'sheet-sort-asc',
+        label: 'Sort A → Z (Ascending)',
+        keywords: 'sort ascending az order',
+        run: () => useSheetStore.getState().sortSelection('asc'),
+      },
+      {
+        id: 'sheet-sort-desc',
+        label: 'Sort Z → A (Descending)',
+        keywords: 'sort descending za order',
+        run: () => useSheetStore.getState().sortSelection('desc'),
+      },
+      {
+        id: 'sheet-remove-dups',
+        label: 'Remove Duplicates',
+        keywords: 'remove duplicate rows unique clean',
+        run: () => useSheetStore.getState().removeDuplicatesInSelection(),
+      },
+      {
+        id: 'sheet-autofit',
+        label: 'AutoFit Selected Columns',
+        keywords: 'autofit resize column width',
+        run: () => {
+          const st = useSheetStore.getState();
+          const cols: number[] = [];
+          for (let c = st.selection.startCol; c <= st.selection.endCol; c += 1) cols.push(c);
+          st.autoFitColumns(cols);
+        },
+      },
+      {
+        id: 'sheet-recalc',
+        label: 'Recalculate Workbook',
+        keywords: 'recalculate refresh formulas compute',
+        run: () => useSheetStore.getState().recalculateWorkbook(),
+      },
+      {
+        id: 'sheet-precedents',
+        label: 'Trace Precedents',
+        keywords: 'audit precedents formula references trace',
+        run: () => {
+          const st = useSheetStore.getState();
+          st.tracePrecedents();
+          st.setSheetInspectorTab('audit');
+          useWorkspaceStore.getState().setShowSheetInspectorPane(true);
+        },
+      },
+      {
+        id: 'sheet-dependents',
+        label: 'Trace Dependents',
+        keywords: 'audit dependents formula references trace',
+        run: () => {
+          const st = useSheetStore.getState();
+          st.traceDependents();
+          st.setSheetInspectorTab('audit');
+          useWorkspaceStore.getState().setShowSheetInspectorPane(true);
+        },
+      },
+      {
+        id: 'sheet-note',
+        label: 'Insert / Edit Note',
+        keywords: 'note comment annotation cell',
+        run: () =>
+          window.dispatchEvent(new CustomEvent('openvisio:sheet-dialog', { detail: 'note' })),
+      },
+      {
+        id: 'sheet-hyperlink',
+        label: 'Insert Hyperlink',
+        keywords: 'hyperlink link url cell',
+        run: () =>
+          window.dispatchEvent(
+            new CustomEvent('openvisio:sheet-dialog', { detail: 'hyperlink' }),
+          ),
+      },
+      {
+        id: 'sheet-define-name',
+        label: 'Define Name',
+        keywords: 'define named range manager formula',
+        run: () =>
+          window.dispatchEvent(
+            new CustomEvent('openvisio:sheet-dialog', { detail: 'defineName' }),
+          ),
+      },
+      {
+        id: 'sheet-google',
+        label: 'Import Google Sheet',
+        keywords: 'google sheet import url csv online',
+        run: () =>
+          window.dispatchEvent(
+            new CustomEvent('openvisio:sheet-dialog', { detail: 'googleSheet' }),
+          ),
+      },
+      {
+        id: 'sheet-show-formulas',
+        label: 'Toggle Show Formulas',
+        keywords: 'show formulas view toggle',
+        shortcut: 'Ctrl+`',
+        run: () => useSheetStore.getState().toggleSheetViewOption('showFormulas'),
+      },
+      {
+        id: 'sheet-gridlines',
+        label: 'Toggle Gridlines',
+        keywords: 'gridlines show hide view',
+        run: () => useSheetStore.getState().toggleSheetViewOption('showGridlines'),
+      },
+      {
+        id: 'sheet-headings',
+        label: 'Toggle Headings',
+        keywords: 'headings row column headers show hide view',
+        run: () => useSheetStore.getState().toggleSheetViewOption('showHeadings'),
+      },
+      {
+        id: 'sheet-formula-bar',
+        label: 'Toggle Formula Bar',
+        keywords: 'formula bar show hide view',
+        run: () => useSheetStore.getState().toggleSheetViewOption('showFormulaBar'),
+      },
+      {
+        id: 'sheet-inspector',
+        label: 'Toggle Sheet Inspector',
+        keywords: 'inspector pane format rules audit',
+        run: () => useWorkspaceStore.getState().toggleSheetInspectorPane(),
+      },
+      {
+        id: 'sheet-split-view',
+        label: layoutMode === 'split' ? 'Exit Split View' : 'Split View (Visio | Sheets)',
+        keywords: 'split view dual workspace visio sheets side by side',
+        shortcut: 'Ctrl+Alt+S',
+        run: () => toggleSplitMode(),
+      },
+    ],
+    [layoutMode, setStatusMessage, toggleSplitMode],
+  );
+
+  const visioCommands = useMemo<CommandItem[]>(
     () => [
       {
         id: 'save',
@@ -339,13 +571,15 @@ export function TitleBar() {
     ],
   );
 
+  const activeCommands = isSheetActive ? sheetCommands : visioCommands;
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return commands.slice(0, 8);
-    return commands.filter(
+    if (!q) return activeCommands.slice(0, 8);
+    return activeCommands.filter(
       (c) => c.label.toLowerCase().includes(q) || c.keywords.toLowerCase().includes(q),
     );
-  }, [commands, query]);
+  }, [activeCommands, query]);
 
   const executeCommand = (cmd: CommandItem) => {
     setDropdownOpen(false);
@@ -546,13 +780,13 @@ export function TitleBar() {
           </span>
         </button>
         <DownloadLatestButton />
-        <div className={`relative flex items-center ${!hasAnyOpenDoc || isSheetActive ? 'opacity-45' : ''}`}>
+        <div className={`relative flex items-center ${!hasAnyOpenDoc ? 'opacity-45' : ''}`}>
         <div className="flex items-center gap-1.5 rounded bg-white/15 px-2 py-0.5 text-[11px] text-white/85 focus-within:bg-white focus-within:text-[#201F1E]">
           <Search className="h-3 w-3 shrink-0" />
           <input
             ref={searchInputRef}
             type="text"
-            disabled={!hasOpenDocument || isSheetActive}
+            disabled={!hasAnyOpenDoc}
             value={query}
             onFocus={() => setDropdownOpen(true)}
             onBlur={() => setTimeout(() => setDropdownOpen(false), 150)}
@@ -597,7 +831,9 @@ export function TitleBar() {
                   }}
                   onMouseEnter={() => setHighlightIndex(idx)}
                   className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-[11px] ${
-                    idx === highlightIndex ? 'bg-[#E1ECFA] text-[#2B579A]' : 'hover:bg-[#F3F2F1]'
+                    idx === highlightIndex
+                      ? SHELL_THEME_CLASSES[shellTheme].dropdownActive
+                      : 'hover:bg-[#F3F2F1]'
                   }`}
                 >
                   <span className="truncate font-medium">{cmd.label}</span>

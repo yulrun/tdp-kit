@@ -1,10 +1,13 @@
 import { useEffect, type ComponentType } from 'react';
-import { ChevronsRight, FileText, Map, SlidersHorizontal } from 'lucide-react';
+import { ChevronsRight, FileText, Map, SlidersHorizontal, Waypoints } from 'lucide-react';
 import { DetailsPane } from '@/components/Inspectors/DetailsPane';
 import { PanExplorerPane } from '@/components/Inspectors/PanExplorerPane';
 import { ShapeDetailsPane } from '@/components/Inspectors/ShapeDetailsPane';
 import { useEditorStore } from '@/store/useEditorStore';
+import { useSheetStore } from '@/store/useSheetStore';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { InspectorTabId } from '@/types/visio';
+import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
 
 interface InspectorTabMeta {
   id: InspectorTabId;
@@ -20,11 +23,22 @@ const INSPECTOR_TABS: readonly InspectorTabMeta[] = [
 
 export function InspectorDock() {
   const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
+  const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
+  const activeMode = useWorkspaceStore((s) => s.activeMode);
+  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
   const activeTab = useEditorStore((s) => s.activeInspectorTab);
   const setActiveTab = useEditorStore((s) => s.setActiveInspectorTab);
   const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
   const selectedShapeIds = useEditorStore((s) => s.selectedShapeIds);
   const hasSelection = selectedShapeIds.length > 0;
+
+  const shellTheme = resolveShellTheme({
+    hasOpenVisio: hasOpenDocument,
+    hasOpenWorkbook,
+    activeMode,
+    layoutMode,
+  });
+  const theme = SHELL_THEME_CLASSES[shellTheme];
 
   useEffect(() => {
     if (activeTab === 'shapeDetails' && !hasSelection) {
@@ -35,10 +49,28 @@ export function InspectorDock() {
   return (
     <aside
       aria-disabled={!hasOpenDocument}
-      className={`no-print flex w-[312px] shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8] ${
+      className={`no-print flex w-[300px] shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8] select-none ${
         !hasOpenDocument ? 'pointer-events-none select-none opacity-45 grayscale' : ''
       }`}
     >
+      {/* Unified Header */}
+      <div className="flex h-[30px] shrink-0 items-center justify-between border-b border-[#D2D0CE] bg-[#F3F2F1] px-2">
+        <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${theme.accentText}`}>
+          <Waypoints className={`h-3.5 w-3.5 ${theme.accentIcon}`} />
+          <span>Diagram Inspector</span>
+        </div>
+        <button
+          type="button"
+          title="Collapse Diagram Inspector"
+          aria-label="Collapse Diagram Inspector"
+          onClick={() => toggleViewOption('showInspectorPane')}
+          className={`flex h-5 w-5 items-center justify-center rounded-[2px] border border-[#C8C6C4] bg-white text-[#605E5C] transition-colors ${theme.collapseBtnHover}`}
+        >
+          <ChevronsRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {/* Unified Icon+Label Tabs */}
       <div
         role="tablist"
         aria-label="Inspector Panes"
@@ -64,7 +96,7 @@ export function InspectorDock() {
                 isDisabled
                   ? 'cursor-not-allowed border-transparent text-[#A19F9D] opacity-45'
                   : active
-                    ? 'border-[#2B579A] bg-white text-[#2B579A]'
+                    ? `${theme.accentBorder} bg-white font-semibold ${theme.accentText}`
                     : 'border-transparent text-[#605E5C] hover:bg-[#EDEBE9] hover:text-[#201F1E]'
               }`}
             >
@@ -73,15 +105,6 @@ export function InspectorDock() {
             </button>
           );
         })}
-        <button
-          type="button"
-          title="Collapse Inspector Pane"
-          aria-label="Collapse Inspector Pane"
-          onClick={() => toggleViewOption('showInspectorPane')}
-          className="m-1 flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-[2px] border border-[#C8C6C4] bg-white text-[#605E5C] transition-colors hover:border-[#2B579A]/50 hover:bg-[#E1ECFA] hover:text-[#2B579A]"
-        >
-          <ChevronsRight className="h-3.5 w-3.5" />
-        </button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-hidden">

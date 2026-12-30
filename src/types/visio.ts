@@ -189,15 +189,6 @@ export type ActiveTool =
   | 'arc'
   | 'freeform';
 
-export type RibbonTabId =
-  | 'file'
-  | 'home'
-  | 'insert'
-  | 'design'
-  | 'data'
-  | 'process'
-  | 'review'
-  | 'view'
-  | 'developer';
+export type RibbonTabId = 'file' | 'home' | 'tools' | 'view';
 
 export type InspectorTabId = 'details' | 'shapeDetails' | 'panExplorer';
