@@ -695,7 +695,7 @@ export function StencilPane() {
   return (
     <aside
       aria-disabled={!hasOpenDocument}
-      className={`no-print flex w-[240px] shrink-0 flex-col border-r border-[#D2D0CE] bg-[#FAF9F8] ${
+      className={`no-print flex w-[240px] max-w-full shrink-0 flex-col border-r border-[#D2D0CE] bg-[#FAF9F8] ${
         !hasOpenDocument ? 'pointer-events-none select-none opacity-45 grayscale' : ''
       }`}
     >

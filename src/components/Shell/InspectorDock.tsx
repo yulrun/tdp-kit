@@ -49,7 +49,7 @@ export function InspectorDock() {
   return (
     <aside
       aria-disabled={!hasOpenDocument}
-      className={`no-print flex w-[300px] shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8] select-none ${
+      className={`no-print flex ${layoutMode === 'split' ? 'w-[280px]' : 'w-[300px]'} max-w-full shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8] select-none ${
         !hasOpenDocument ? 'pointer-events-none select-none opacity-45 grayscale' : ''
       }`}
     >

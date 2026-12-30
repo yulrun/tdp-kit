@@ -200,7 +200,9 @@ export function SheetInspectorDock() {
   ];
 
   return (
-    <aside className="no-print flex w-[300px] shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8] select-none">
+    <aside
+      className={`no-print flex ${layoutMode === 'split' ? 'w-[280px]' : 'w-[300px]'} max-w-full shrink-0 flex-col border-l border-[#D2D0CE] bg-[#FAF9F8] select-none`}
+    >
       {/* Unified Header */}
       <div className="flex h-[30px] shrink-0 items-center justify-between border-b border-[#D2D0CE] bg-[#F3F2F1] px-2">
         <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${theme.accentText}`}>

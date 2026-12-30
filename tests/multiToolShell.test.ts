@@ -98,12 +98,14 @@ function resetAllStores(): void {
   }
   useSheetStore.getState().resetStore();
   clearAllDocumentFileHandles();
+  useEditorStore.setState({ showStencilPane: true, showInspectorPane: true });
   useWorkspaceStore.setState({
     activeMode: 'visio',
     layoutMode: 'standard',
     activePane: 'visio',
     tabOrder: [],
     showSheetInspectorPane: false,
+    savedStandardPanels: null,
   });
 }
 
@@ -394,5 +396,72 @@ describe('useWorkspaceStore split-screen mode (MT7)', () => {
     ws.focusPane('visio');
     expect(useWorkspaceStore.getState().activePane).toBe('visio');
     expect(useWorkspaceStore.getState().activeMode).toBe('visio');
+  });
+
+  it('closes side panels on entering split mode, allows independent toggling, and restores standard state on exit', () => {
+    useEditorStore.setState({ showStencilPane: true, showInspectorPane: true });
+    useWorkspaceStore.setState({
+      layoutMode: 'standard',
+      showSheetInspectorPane: true,
+      savedStandardPanels: null,
+    });
+
+    // Enter split mode: all panels collapse by default, previous state saved
+    useWorkspaceStore.getState().toggleSplitMode();
+    expect(useWorkspaceStore.getState().layoutMode).toBe('split');
+    expect(useEditorStore.getState().showStencilPane).toBe(false);
+    expect(useEditorStore.getState().showInspectorPane).toBe(false);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(false);
+    expect(useWorkspaceStore.getState().savedStandardPanels).toEqual({
+      showStencilPane: true,
+      showInspectorPane: true,
+      showSheetInspectorPane: true,
+    });
+
+    // Re-calling setLayoutMode('split') is a no-op and preserves saved state
+    useEditorStore.getState().toggleViewOption('showStencilPane');
+    useWorkspaceStore.getState().setLayoutMode('split');
+    expect(useEditorStore.getState().showStencilPane).toBe(true);
+    expect(useWorkspaceStore.getState().savedStandardPanels).toEqual({
+      showStencilPane: true,
+      showInspectorPane: true,
+      showSheetInspectorPane: true,
+    });
+
+    // Toggle all three panels independently while in split mode
+    useEditorStore.getState().toggleViewOption('showInspectorPane');
+    useWorkspaceStore.getState().toggleSheetInspectorPane();
+    expect(useEditorStore.getState().showStencilPane).toBe(true);
+    expect(useEditorStore.getState().showInspectorPane).toBe(true);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(true);
+
+    useEditorStore.getState().toggleViewOption('showStencilPane');
+    expect(useEditorStore.getState().showStencilPane).toBe(false);
+    expect(useEditorStore.getState().showInspectorPane).toBe(true);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(true);
+
+    // Exit split mode: restores saved standard state and clears snapshot
+    useWorkspaceStore.getState().toggleSplitMode();
+    expect(useWorkspaceStore.getState().layoutMode).toBe('standard');
+    expect(useEditorStore.getState().showStencilPane).toBe(true);
+    expect(useEditorStore.getState().showInspectorPane).toBe(true);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(true);
+    expect(useWorkspaceStore.getState().savedStandardPanels).toBeNull();
+
+    // Mixed closed/open standard state is also restored accurately
+    useEditorStore.setState({ showStencilPane: false, showInspectorPane: true });
+    useWorkspaceStore.setState({ showSheetInspectorPane: false });
+    useWorkspaceStore.getState().setLayoutMode('split');
+    expect(useEditorStore.getState().showStencilPane).toBe(false);
+    expect(useEditorStore.getState().showInspectorPane).toBe(false);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(false);
+
+    useEditorStore.getState().toggleViewOption('showStencilPane');
+    useWorkspaceStore.getState().toggleSheetInspectorPane();
+    useWorkspaceStore.getState().setLayoutMode('standard');
+    expect(useEditorStore.getState().showStencilPane).toBe(false);
+    expect(useEditorStore.getState().showInspectorPane).toBe(true);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(false);
+    expect(useWorkspaceStore.getState().savedStandardPanels).toBeNull();
   });
 });

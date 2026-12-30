@@ -17,6 +17,12 @@ import {
 
 export type WorkspaceLayoutMode = 'standard' | 'split';
 
+export interface SavedStandardPanelState {
+  showStencilPane: boolean;
+  showInspectorPane: boolean;
+  showSheetInspectorPane: boolean;
+}
+
 export interface WorkspaceTabRef {
   kind: DocumentToolMode;
   id: string;
@@ -29,6 +35,7 @@ export interface WorkspaceStoreState {
   splitRatio: number;
   tabOrder: WorkspaceTabRef[];
   showSheetInspectorPane: boolean;
+  savedStandardPanels: SavedStandardPanelState | null;
 
   setActiveMode: (mode: DocumentToolMode) => void;
   setLayoutMode: (mode: WorkspaceLayoutMode) => void;
@@ -77,25 +84,59 @@ function clampSplitRatio(ratio: number): number {
   return Math.min(MAX_SPLIT_RATIO, Math.max(MIN_SPLIT_RATIO, ratio));
 }
 
-export const useWorkspaceStore = create<WorkspaceStoreState>((set) => ({
-  activeMode:
-    !useEditorStore.getState().hasOpenDocument && useSheetStore.getState().hasOpenWorkbook
-      ? 'sheet'
-      : 'visio',
-  layoutMode: 'standard',
-  activePane: 'visio',
-  splitRatio: DEFAULT_SPLIT_RATIO,
-  tabOrder: buildInitialTabOrder(),
-  showSheetInspectorPane: false,
+export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
+  const transitionLayoutMode = (nextMode: WorkspaceLayoutMode) => {
+    if (get().layoutMode === nextMode) return;
 
-  setActiveMode: (mode) => set({ activeMode: mode, activePane: mode }),
+    if (nextMode === 'split') {
+      const editor = useEditorStore.getState();
+      const ws = get();
+      const savedStandardPanels: SavedStandardPanelState = {
+        showStencilPane: editor.showStencilPane,
+        showInspectorPane: editor.showInspectorPane,
+        showSheetInspectorPane: ws.showSheetInspectorPane,
+      };
+      if (editor.showStencilPane || editor.showInspectorPane) {
+        useEditorStore.setState({ showStencilPane: false, showInspectorPane: false });
+      }
+      set({ layoutMode: 'split', showSheetInspectorPane: false, savedStandardPanels });
+      return;
+    }
 
-  setLayoutMode: (mode) => set({ layoutMode: mode }),
+    const saved = get().savedStandardPanels;
+    if (saved) {
+      useEditorStore.setState({
+        showStencilPane: saved.showStencilPane,
+        showInspectorPane: saved.showInspectorPane,
+      });
+      set({
+        layoutMode: 'standard',
+        showSheetInspectorPane: saved.showSheetInspectorPane,
+        savedStandardPanels: null,
+      });
+      return;
+    }
+    set({ layoutMode: 'standard', savedStandardPanels: null });
+  };
 
-  toggleSplitMode: () =>
-    set((state) => ({
-      layoutMode: state.layoutMode === 'split' ? 'standard' : 'split',
-    })),
+  return {
+    activeMode:
+      !useEditorStore.getState().hasOpenDocument && useSheetStore.getState().hasOpenWorkbook
+        ? 'sheet'
+        : 'visio',
+    layoutMode: 'standard',
+    activePane: 'visio',
+    splitRatio: DEFAULT_SPLIT_RATIO,
+    tabOrder: buildInitialTabOrder(),
+    showSheetInspectorPane: false,
+    savedStandardPanels: null,
+
+    setActiveMode: (mode) => set({ activeMode: mode, activePane: mode }),
+
+    setLayoutMode: (mode) => transitionLayoutMode(mode),
+
+    toggleSplitMode: () =>
+      transitionLayoutMode(get().layoutMode === 'split' ? 'standard' : 'split'),
 
   setSplitRatio: (ratio) => set({ splitRatio: clampSplitRatio(ratio) }),
 
@@ -176,9 +217,10 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set) => ({
     } else {
       useEditorStore.getState().setStatusMessage(msg);
     }
-    return { kind: 'unknown' };
-  },
-}));
+      return { kind: 'unknown' };
+    },
+  };
+});
 
 // Sync Visio document tabs into the unified workspace without modifying `useEditorStore`.
 useEditorStore.subscribe((state, prev) => {

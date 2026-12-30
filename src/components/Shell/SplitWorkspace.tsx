@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FileSpreadsheet, FolderOpen, Plus, X } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, FileSpreadsheet, FolderOpen, Plus, X } from 'lucide-react';
 import { Viewport } from '@/components/Canvas/Viewport';
+import { SheetInspectorDock } from '@/components/Sheets/SheetInspectorDock';
 import { SheetWorkspace } from '@/components/Sheets/SheetWorkspace';
+import { InspectorDock } from '@/components/Shell/InspectorDock';
 import { PageTabs } from '@/components/Shell/PageTabs';
 import { ShapeSheetDrawer } from '@/components/Shell/ShapeSheetDrawer';
+import { StencilPane } from '@/components/Shell/StencilPane';
 import { VisioFileIcon } from '@/components/Shell/VisioFileIcon';
 import { MasterEditorBanner } from '@/components/Stencils/MasterEditorBanner';
 import { useEditorStore } from '@/store/useEditorStore';
@@ -13,11 +16,14 @@ import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 export function SplitWorkspace() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [topVisioDrawer, setTopVisioDrawer] = useState<'stencil' | 'inspector' | null>(null);
 
   const splitRatio = useWorkspaceStore((s) => s.splitRatio);
   const activePane = useWorkspaceStore((s) => s.activePane);
+  const showSheetInspectorPane = useWorkspaceStore((s) => s.showSheetInspectorPane);
   const focusPane = useWorkspaceStore((s) => s.focusPane);
   const setSplitRatio = useWorkspaceStore((s) => s.setSplitRatio);
+  const toggleSheetInspectorPane = useWorkspaceStore((s) => s.toggleSheetInspectorPane);
   const activateVisioDocument = useWorkspaceStore((s) => s.activateVisioDocument);
   const activateSheetWorkbook = useWorkspaceStore((s) => s.activateSheetWorkbook);
   const createNewVisioDocument = useWorkspaceStore((s) => s.createNewVisioDocument);
@@ -28,6 +34,9 @@ export function SplitWorkspace() {
   const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
   const doc = useEditorStore((s) => s.doc);
   const hasUnsavedChanges = useEditorStore((s) => s.hasUnsavedChanges);
+  const showStencilPane = useEditorStore((s) => s.showStencilPane);
+  const showInspectorPane = useEditorStore((s) => s.showInspectorPane);
+  const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
   const requestCloseDocument = useEditorStore((s) => s.requestCloseDocument);
   const setShowBackstage = useEditorStore((s) => s.setShowBackstage);
 
@@ -173,11 +182,65 @@ export function SplitWorkspace() {
         </div>
 
         {hasOpenDocument ? (
-          <div className="flex flex-1 flex-col overflow-hidden">
-            <MasterEditorBanner />
-            <Viewport />
-            <PageTabs />
-            <ShapeSheetDrawer />
+          <div className="relative flex min-w-0 flex-1 overflow-hidden">
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              <MasterEditorBanner />
+              <Viewport />
+              <PageTabs />
+              <ShapeSheetDrawer />
+            </div>
+
+            {showStencilPane ? (
+              <div
+                data-testid="split-stencil-drawer"
+                onMouseDownCapture={() => setTopVisioDrawer('stencil')}
+                className={`no-print absolute inset-y-0 left-0 flex max-w-[calc(100%-20px)] shadow-[4px_0_16px_rgba(0,0,0,0.14)] ${
+                  topVisioDrawer === 'stencil' ? 'z-[71]' : 'z-[70]'
+                }`}
+              >
+                <StencilPane />
+              </div>
+            ) : (
+              <button
+                type="button"
+                title="Expand Shapes Pane"
+                aria-label="Expand Shapes Pane"
+                data-testid="split-expand-stencil"
+                onClick={() => {
+                  setTopVisioDrawer('stencil');
+                  toggleViewOption('showStencilPane');
+                }}
+                className="no-print absolute top-1/2 left-0 z-[60] flex h-12 w-[18px] -translate-y-1/2 items-center justify-center rounded-r-[5px] border border-l-0 border-[#C8C6C4] bg-[#F3F2F1]/95 text-[#605E5C] shadow-[1px_1px_4px_rgba(0,0,0,0.1)] backdrop-blur-[2px] transition-all hover:w-[22px] hover:border-[#2B579A]/50 hover:bg-[#E1ECFA] hover:text-[#2B579A]"
+              >
+                <ChevronsRight className="h-3.5 w-3.5 shrink-0" />
+              </button>
+            )}
+
+            {showInspectorPane ? (
+              <div
+                data-testid="split-visio-inspector-drawer"
+                onMouseDownCapture={() => setTopVisioDrawer('inspector')}
+                className={`no-print absolute inset-y-0 right-0 flex max-w-[calc(100%-20px)] shadow-[-4px_0_16px_rgba(0,0,0,0.14)] ${
+                  topVisioDrawer === 'inspector' ? 'z-[71]' : 'z-[70]'
+                }`}
+              >
+                <InspectorDock />
+              </div>
+            ) : (
+              <button
+                type="button"
+                title="Expand Diagram Inspector"
+                aria-label="Expand Diagram Inspector"
+                data-testid="split-expand-visio-inspector"
+                onClick={() => {
+                  setTopVisioDrawer('inspector');
+                  toggleViewOption('showInspectorPane');
+                }}
+                className="no-print absolute top-1/2 right-0 z-[60] flex h-12 w-[18px] -translate-y-1/2 items-center justify-center rounded-l-[5px] border border-r-0 border-[#C8C6C4] bg-[#F3F2F1]/95 text-[#605E5C] shadow-[-1px_1px_4px_rgba(0,0,0,0.1)] backdrop-blur-[2px] transition-all hover:w-[22px] hover:border-[#2B579A]/50 hover:bg-[#E1ECFA] hover:text-[#2B579A]"
+              >
+                <ChevronsLeft className="h-3.5 w-3.5 shrink-0" />
+              </button>
+            )}
           </div>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-[#F3F2F1] p-6 text-center">
@@ -334,7 +397,29 @@ export function SplitWorkspace() {
         </div>
 
         {hasOpenWorkbook ? (
-          <SheetWorkspace />
+          <div className="relative flex min-w-0 flex-1 overflow-hidden">
+            <SheetWorkspace />
+
+            {showSheetInspectorPane ? (
+              <div
+                data-testid="split-sheet-inspector-drawer"
+                className="no-print absolute inset-y-0 right-0 z-[70] flex max-w-[calc(100%-20px)] shadow-[-4px_0_16px_rgba(0,0,0,0.14)]"
+              >
+                <SheetInspectorDock />
+              </div>
+            ) : (
+              <button
+                type="button"
+                title="Expand Sheet Inspector"
+                aria-label="Expand Sheet Inspector"
+                data-testid="split-expand-sheet-inspector"
+                onClick={toggleSheetInspectorPane}
+                className="no-print absolute top-1/2 right-0 z-[60] flex h-12 w-[18px] -translate-y-1/2 items-center justify-center rounded-l-[5px] border border-r-0 border-[#C8C6C4] bg-[#F3F2F1]/95 text-[#605E5C] shadow-[-1px_1px_4px_rgba(0,0,0,0.1)] backdrop-blur-[2px] transition-all hover:w-[22px] hover:border-[#217346]/50 hover:bg-[#E7F2EB] hover:text-[#185A36]"
+              >
+                <ChevronsLeft className="h-3.5 w-3.5 shrink-0" />
+              </button>
+            )}
+          </div>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-[#F3F2F1] p-6 text-center">
             <FileSpreadsheet className="h-10 w-10 text-[#217346]/70" />
