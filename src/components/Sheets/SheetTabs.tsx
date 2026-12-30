@@ -12,6 +12,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { SWorksheet } from '@/types/sheets';
+import { SHEET_TEMPLATE_OPTIONS } from '@/core/sheets/sheetTemplates';
+import { NewItemTemplateMenu } from '@/components/Shell/NewItemTemplateMenu';
 
 const TAB_COLOR_SWATCHES = [
   '#217346',
@@ -28,7 +30,7 @@ export interface SheetTabsProps {
   sheets: SWorksheet[];
   activeSheetId: string;
   onSelectSheet: (sheetId: string) => void;
-  onAddSheet: () => void;
+  onAddSheet: (templateId?: string) => void;
   onRenameSheet: (sheetId: string, nextName: string) => void;
   onDuplicateSheet: (sheetId: string) => void;
   onDeleteSheet: (sheetId: string) => void;
@@ -50,11 +52,13 @@ export function SheetTabs({
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const [editingSheetId, setEditingSheetId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [menuState, setMenuState] = useState<{ sheetId: string; x: number; y: number } | null>(null);
   const [showListMenu, setShowListMenu] = useState(false);
+  const [addMenuRect, setAddMenuRect] = useState<DOMRect | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
 
@@ -169,14 +173,37 @@ export function SheetTabs({
 
       {/* Add Sheet */}
       <button
+        ref={addButtonRef}
         type="button"
         title="Add worksheet"
         aria-label="Add worksheet"
-        onClick={onAddSheet}
+        aria-haspopup="menu"
+        aria-expanded={Boolean(addMenuRect)}
+        onClick={(e) => {
+          setMenuState(null);
+          setShowListMenu(false);
+          if (addMenuRect) {
+            setAddMenuRect(null);
+          } else {
+            setAddMenuRect(e.currentTarget.getBoundingClientRect());
+          }
+        }}
         className="mx-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-[#C8C6C4] bg-white text-[#217346] transition-colors hover:border-[#217346] hover:bg-[#E7F2EB]"
       >
         <Plus className="h-3 w-3" />
       </button>
+
+      <NewItemTemplateMenu
+        open={Boolean(addMenuRect)}
+        anchorRect={addMenuRect}
+        anchorRef={addButtonRef}
+        accent="excel"
+        title="New Sheet"
+        options={SHEET_TEMPLATE_OPTIONS}
+        onSelect={(templateId) => onAddSheet(templateId)}
+        onClose={() => setAddMenuRect(null)}
+        testId="excel-new-sheet-menu"
+      />
 
       {/* Tab Strip */}
       <div

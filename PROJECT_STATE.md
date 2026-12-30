@@ -459,3 +459,14 @@
 - **Tests & Verification:**
   - Added 2 tests in `tests/multiToolShell.test.ts` covering `useWorkspaceStore` split-screen state, `splitRatio` clamping, and `focusPane` switching.
   - `npm run typecheck` (0 errors), `npm run test` (**41/41 files, 534/534 passed**), `npm run build` (`tsc -b && vite build`, 1,989 modules, 2.14s).
+
+### Pass 41 — New Page / New Sheet Template Popup Menu & Excel Cross-Connect Templates
+- **Generated Excel Sheet Templates (`src/core/sheets/sheetTemplatesData.ts`, `src/core/sheets/sheetTemplates.ts`):**
+  - Parsed `references/excel/templates.xlsx` (`readXlsxBytes`) into 4 visible sheet templates (`1A`, `1A4 (25 Pair)`, `1A4 (4 Pair)`, `5A`) alongside `Blank Sheet`, preserving all cells, merges, row/col metadata, print setup, and all 66 DrawingML lines on `5A`.
+  - Implemented `instantiateSheetFromTemplate` with collision-free style remapping (`getOrCreateStyleId`) and case-insensitive unique sheet naming (`1A`, `1A (2)`).
+  - Updated `createAddSheetCommand` (`src/core/sheets/commandStack.ts`) and `addWorksheet(name?, templateId?)` (`src/store/useSheetStore.ts`) for atomic template insertion with full Undo/Redo support.
+- **Unified Popup Menu (`src/components/Shell/NewItemTemplateMenu.tsx`, `src/components/Shell/PageTabs.tsx`, `src/components/Sheets/SheetTabs.tsx`, `src/components/Sheets/SheetWorkspace.tsx`):**
+  - Created shared portaled `NewItemTemplateMenu` formatted identically for Visio (`New Page` → `Blank Page`) and Excel (`New Sheet` → `Blank Sheet`, `1A`, `1A4 (25 Pair)`, `1A4 (4 Pair)`, `5A`), with Visio Blue / Excel Green hover accents, outside-click/Escape dismissal, and viewport-clamped positioning.
+- **Tests & Verification:**
+  - Added `src/core/sheets/sheetTemplates.test.ts` (4 tests covering template list, visibility, style remapping, `5A` 66 drawings, name deduplication, and `useSheetStore` Undo/Redo).
+  - `npm run typecheck` (0 errors), `npm run test` (**42/42 files, 538/538 passed**), `npm run build` (`tsc -b && vite build`, 1,993 modules, 2.19s).

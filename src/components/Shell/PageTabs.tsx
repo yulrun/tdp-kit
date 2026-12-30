@@ -2,6 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import { FilePlus2, Layers, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEditorStore } from '@/store/useEditorStore';
 import type { VPage } from '@/types/visio';
+import {
+  NewItemTemplateMenu,
+  type NewItemTemplateOption,
+} from '@/components/Shell/NewItemTemplateMenu';
+
+const PAGE_TEMPLATE_OPTIONS: readonly NewItemTemplateOption[] = [
+  {
+    id: 'blank',
+    label: 'Blank Page',
+    description: 'Empty drawing page',
+  },
+];
 
 interface ContextMenuState {
   pageId: number;
@@ -21,9 +33,11 @@ export function PageTabs() {
   const [editingPageId, setEditingPageId] = useState<number | null>(null);
   const [draftName, setDraftName] = useState('');
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const [addMenuRect, setAddMenuRect] = useState<DOMRect | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
 
   const foregroundPages = pages.filter((p) => !p.isBackground);
   const backgroundPages = pages.filter((p) => p.isBackground);
@@ -159,14 +173,37 @@ export function PageTabs() {
         )}
 
         <button
+          ref={addButtonRef}
           type="button"
-          onClick={() => addPage()}
+          onClick={(e) => {
+            setMenu(null);
+            if (addMenuRect) {
+              setAddMenuRect(null);
+            } else {
+              setAddMenuRect(e.currentTarget.getBoundingClientRect());
+            }
+          }}
           title="Insert Page"
+          aria-label="Insert Page"
+          aria-haspopup="menu"
+          aria-expanded={Boolean(addMenuRect)}
           className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#605E5C] hover:bg-[#E1DFDD] hover:text-[#2B579A]"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
       </div>
+
+      <NewItemTemplateMenu
+        open={Boolean(addMenuRect)}
+        anchorRect={addMenuRect}
+        anchorRef={addButtonRef}
+        accent="visio"
+        title="New Page"
+        options={PAGE_TEMPLATE_OPTIONS}
+        onSelect={() => addPage()}
+        onClose={() => setAddMenuRect(null)}
+        testId="visio-new-page-menu"
+      />
 
       {menu && menuPage && (
         <div

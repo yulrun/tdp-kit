@@ -49,6 +49,10 @@ import {
 } from '@/core/sheets/formula/audit';
 import { evaluateWorkbook } from '@/core/sheets/formula/evaluator';
 import {
+  BLANK_SHEET_TEMPLATE_ID,
+  instantiateSheetFromTemplate,
+} from '@/core/sheets/sheetTemplates';
+import {
   computeAutoFitColWidthUnits,
   computeAutoFitRowHeightPt,
   computeVirtualDimensions,
@@ -311,7 +315,7 @@ export interface SheetStoreState {
   ) => void;
   deleteDrawingShape: (shapeId: string, sheetId?: string) => void;
   setActiveSheet: (sheetId: string) => void;
-  addWorksheet: (name?: string) => string;
+  addWorksheet: (name?: string, templateId?: string) => string;
   duplicateWorksheet: (sheetId: string) => string;
   renameWorksheet: (sheetId: string, name: string) => void;
   deleteWorksheet: (sheetId: string) => void;
@@ -795,14 +799,42 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     });
   },
 
-  addWorksheet: (name) => {
+  addWorksheet: (name, templateId) => {
     const state = get();
     const active = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
     if (!active) return '';
 
-    const resolvedName = name?.trim() || getNextWorksheetName(active.workbook.sheets);
     const maxSheetId = active.workbook.sheets.reduce((m, s) => Math.max(m, s.sheetId ?? 0), 0);
-    const sheet = createEmptyWorksheet(nextWorksheetId(), resolvedName, maxSheetId + 1);
+    const newId = nextWorksheetId();
+
+    if (templateId && templateId !== BLANK_SHEET_TEMPLATE_ID) {
+      const instantiated = instantiateSheetFromTemplate(
+        active.workbook,
+        templateId,
+        newId,
+        maxSheetId + 1,
+        name,
+      );
+      if (instantiated) {
+        set((curr) =>
+          applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) =>
+            stack.execute(
+              createAddSheetCommand(
+                instantiated.sheet,
+                undefined,
+                `Add ${instantiated.sheet.name}`,
+                instantiated.addedStyles,
+              ),
+              wb,
+            ),
+          ),
+        );
+        return instantiated.sheet.id;
+      }
+    }
+
+    const resolvedName = name?.trim() || getNextWorksheetName(active.workbook.sheets);
+    const sheet = createEmptyWorksheet(newId, resolvedName, maxSheetId + 1);
 
     set((curr) =>
       applyStackMutation(curr.openWorkbooks, curr.activeWorkbookId, (wb, stack) =>

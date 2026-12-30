@@ -470,14 +470,20 @@ export function createAddSheetCommand(
   sheet: SWorksheet,
   index?: number,
   label = 'Add Worksheet',
+  addedStyles?: Record<string, SCellStyle>,
 ): SheetCommand<SWorkbook> {
   let prevActiveSheetId = '';
+  let prevStyles: Record<string, SCellStyle> | null = null;
+  const hasAddedStyles = Boolean(addedStyles && Object.keys(addedStyles).length > 0);
   return {
     label,
     timestamp: Date.now(),
     execute(wb: SWorkbook): SWorkbook {
       if (!prevActiveSheetId) {
         prevActiveSheetId = wb.activeSheetId;
+      }
+      if (hasAddedStyles && !prevStyles) {
+        prevStyles = wb.styles;
       }
       const sheets = wb.sheets.slice();
       const insertAt =
@@ -486,6 +492,7 @@ export function createAddSheetCommand(
       return {
         ...wb,
         sheets,
+        styles: hasAddedStyles ? { ...wb.styles, ...addedStyles } : wb.styles,
         activeSheetId: sheet.id,
         metadata: { ...wb.metadata, modifiedAt: new Date().toISOString() },
       };
@@ -498,6 +505,7 @@ export function createAddSheetCommand(
       return {
         ...wb,
         sheets,
+        styles: prevStyles ?? wb.styles,
         activeSheetId: nextActive,
         metadata: { ...wb.metadata, modifiedAt: new Date().toISOString() },
       };

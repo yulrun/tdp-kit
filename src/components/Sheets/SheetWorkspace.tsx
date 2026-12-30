@@ -959,7 +959,7 @@ export function SheetWorkspace() {
         sheets={workbook.sheets}
         activeSheetId={activeSheet.id}
         onSelectSheet={setActiveSheet}
-        onAddSheet={() => addWorksheet()}
+        onAddSheet={(templateId) => addWorksheet(undefined, templateId)}
         onRenameSheet={renameWorksheet}
         onDuplicateSheet={duplicateWorksheet}
         onDeleteSheet={deleteWorksheet}
