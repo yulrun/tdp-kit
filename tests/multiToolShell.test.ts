@@ -827,4 +827,61 @@ describe('flexible standard split & document split screen', () => {
     expect(useWorkspaceStore.getState().documentSplitZooms.right).toBe(4);
     expect(useSheetStore.getState().zoom).toBe(4);
   });
+
+  it('closes side panels by default on Document Split entry (including from Standard Split) and restores Standard View panels on exit', () => {
+    const ws = useWorkspaceStore.getState();
+    ws.createNewVisioDocument('blank');
+    useEditorStore.getState().addPage({ name: 'Page-2' });
+    useEditorStore.setState({ showStencilPane: true, showInspectorPane: true });
+    useWorkspaceStore.setState({ showSheetInspectorPane: true });
+
+    // From Standard View -> Document Split: all side panels default closed
+    expect(ws.enterDocumentSplit()).toBe(true);
+    expect(useEditorStore.getState().showStencilPane).toBe(false);
+    expect(useEditorStore.getState().showInspectorPane).toBe(false);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(false);
+
+    // Exiting restores original Standard View panel visibility
+    ws.exitSplitMode();
+    expect(useEditorStore.getState().showStencilPane).toBe(true);
+    expect(useEditorStore.getState().showInspectorPane).toBe(true);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(true);
+
+    // From Standard Split (with drawer opened inside split) -> Document Split: resets closed again
+    ws.enterStandardSplit();
+    expect(useEditorStore.getState().showStencilPane).toBe(false);
+    useEditorStore.setState({ showStencilPane: true, showInspectorPane: true });
+    useWorkspaceStore.setState({ showSheetInspectorPane: true });
+
+    expect(ws.enterDocumentSplit()).toBe(true);
+    expect(useEditorStore.getState().showStencilPane).toBe(false);
+    expect(useEditorStore.getState().showInspectorPane).toBe(false);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(false);
+
+    // Exiting still restores the original Standard View state saved on initial split entry
+    ws.exitSplitMode();
+    expect(useEditorStore.getState().showStencilPane).toBe(true);
+    expect(useEditorStore.getState().showInspectorPane).toBe(true);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(true);
+
+    // Same invariant when entering Sheets Document Split directly from Standard Split
+    ws.createNewSpreadsheet('Panels.xlsx');
+    useSheetStore.getState().addWorksheet('Sheet2');
+    useEditorStore.setState({ showStencilPane: true, showInspectorPane: true });
+    useWorkspaceStore.setState({ showSheetInspectorPane: true });
+    ws.setActiveMode('sheet');
+    ws.enterStandardSplit();
+    useEditorStore.setState({ showStencilPane: true, showInspectorPane: true });
+    useWorkspaceStore.setState({ showSheetInspectorPane: true });
+
+    expect(ws.enterDocumentSplit()).toBe(true);
+    expect(useEditorStore.getState().showStencilPane).toBe(false);
+    expect(useEditorStore.getState().showInspectorPane).toBe(false);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(false);
+
+    ws.exitSplitMode();
+    expect(useEditorStore.getState().showStencilPane).toBe(true);
+    expect(useEditorStore.getState().showInspectorPane).toBe(true);
+    expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(true);
+  });
 });

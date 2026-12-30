@@ -481,44 +481,38 @@ export function SplitWorkspace() {
 
           <div className="relative flex min-w-0 flex-1 overflow-hidden">
             {isVisioDoc ? (
-              <>
-                <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                  {isFocused && <MasterEditorBanner />}
-                  <Viewport
-                    documentId={documentSplitTarget.id}
-                    pageIdOverride={activePageId ?? undefined}
-                    zoomOverride={documentSplitZooms[side]}
-                    isFocusedPane={isFocused}
-                    paneKey={`doc-${side}`}
-                    onFocusPane={() => focusPane(side)}
-                  />
-                  <PageTabs
-                    documentId={documentSplitTarget.id}
-                    activePageIdOverride={activePageId ?? undefined}
-                    disabledPageId={otherPageId ?? undefined}
-                    onSelectPageOverride={(pageId) => setDocumentSplitPage(side, pageId)}
-                    onAfterAddPage={(newPageId) => setDocumentSplitPage(side, newPageId)}
-                    onBeforeInteract={() => {
-                      if (!isFocused) focusPane(side);
-                    }}
-                  />
-                  {isFocused && <ShapeSheetDrawer />}
-                </div>
-                {isFocused && renderVisioFloatingDrawers()}
-              </>
-            ) : (
-              <>
-                <SheetWorkspace
-                  workbookId={documentSplitTarget.id}
-                  sheetIdOverride={activeSheetId ?? undefined}
-                  disabledSheetId={otherSheetId ?? undefined}
+              <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                {isFocused && <MasterEditorBanner />}
+                <Viewport
+                  documentId={documentSplitTarget.id}
+                  pageIdOverride={activePageId ?? undefined}
                   zoomOverride={documentSplitZooms[side]}
                   isFocusedPane={isFocused}
-                  onSelectSheetOverride={(sheetId) => setDocumentSplitSheet(side, sheetId)}
+                  paneKey={`doc-${side}`}
                   onFocusPane={() => focusPane(side)}
                 />
-                {isFocused && renderSheetFloatingDrawers()}
-              </>
+                <PageTabs
+                  documentId={documentSplitTarget.id}
+                  activePageIdOverride={activePageId ?? undefined}
+                  disabledPageId={otherPageId ?? undefined}
+                  onSelectPageOverride={(pageId) => setDocumentSplitPage(side, pageId)}
+                  onAfterAddPage={(newPageId) => setDocumentSplitPage(side, newPageId)}
+                  onBeforeInteract={() => {
+                    if (!isFocused) focusPane(side);
+                  }}
+                />
+                {isFocused && <ShapeSheetDrawer />}
+              </div>
+            ) : (
+              <SheetWorkspace
+                workbookId={documentSplitTarget.id}
+                sheetIdOverride={activeSheetId ?? undefined}
+                disabledSheetId={otherSheetId ?? undefined}
+                zoomOverride={documentSplitZooms[side]}
+                isFocusedPane={isFocused}
+                onSelectSheetOverride={(sheetId) => setDocumentSplitSheet(side, sheetId)}
+                onFocusPane={() => focusPane(side)}
+              />
             )}
           </div>
         </section>
@@ -527,16 +521,81 @@ export function SplitWorkspace() {
 
     return (
       <div
-        ref={containerRef}
         data-testid="split-workspace"
         data-split-kind="document"
         className={`flex flex-1 overflow-hidden bg-[#E8E6E4] ${
           draggingResizer ? 'cursor-col-resize select-none' : ''
         }`}
       >
-        {renderDocPane('left')}
-        {renderResizer()}
-        {renderDocPane('right')}
+        {isVisioDoc &&
+          (showStencilPane ? (
+            <StencilPane />
+          ) : (
+            <button
+              type="button"
+              data-testid="doc-split-expand-stencil"
+              title="Expand Shapes Pane"
+              aria-label="Expand Shapes Pane"
+              onClick={() => toggleViewOption('showStencilPane')}
+              className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-r border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E1DFDD] hover:text-[#201F1E]"
+            >
+              <ChevronsRight className="h-3.5 w-3.5 shrink-0" />
+              <span
+                className="text-[10px] font-medium tracking-wide"
+                style={{ writingMode: 'vertical-rl' }}
+              >
+                Shapes
+              </span>
+            </button>
+          ))}
+
+        <div ref={containerRef} className="flex min-w-0 flex-1 overflow-hidden">
+          {renderDocPane('left')}
+          {renderResizer()}
+          {renderDocPane('right')}
+        </div>
+
+        {!isVisioDoc ? (
+          showSheetInspectorPane ? (
+            <SheetInspectorDock />
+          ) : (
+            <button
+              type="button"
+              data-testid="doc-split-expand-sheet-inspector"
+              title="Expand Sheet Inspector"
+              aria-label="Expand Sheet Inspector"
+              onClick={toggleSheetInspectorPane}
+              className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-l border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E7F2EB] hover:text-[#185A36]"
+            >
+              <ChevronsLeft className="h-3.5 w-3.5 shrink-0" />
+              <span
+                className="text-[10px] font-medium tracking-wide"
+                style={{ writingMode: 'vertical-rl' }}
+              >
+                Sheet
+              </span>
+            </button>
+          )
+        ) : showInspectorPane ? (
+          <InspectorDock />
+        ) : (
+          <button
+            type="button"
+            data-testid="doc-split-expand-visio-inspector"
+            title="Expand Inspector Pane"
+            aria-label="Expand Inspector Pane"
+            onClick={() => toggleViewOption('showInspectorPane')}
+            className="no-print flex w-6 shrink-0 flex-col items-center gap-2 border-l border-[#D2D0CE] bg-[#F3F2F1] py-2 text-[#605E5C] transition-colors hover:bg-[#E1DFDD] hover:text-[#201F1E]"
+          >
+            <ChevronsLeft className="h-3.5 w-3.5 shrink-0" />
+            <span
+              className="text-[10px] font-medium tracking-wide"
+              style={{ writingMode: 'vertical-rl' }}
+            >
+              Inspector
+            </span>
+          </button>
+        )}
       </div>
     );
   }

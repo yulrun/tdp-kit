@@ -319,6 +319,15 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     return saved;
   };
 
+  const closeEditorPanelsForSplit = () => {
+    const editor = useEditorStore.getState();
+    if (editor.showStencilPane || editor.showInspectorPane) {
+      runWithSyncGuard(() => {
+        useEditorStore.setState({ showStencilPane: false, showInspectorPane: false });
+      });
+    }
+  };
+
   const exitSplitModeImpl = (overrideActive?: {
     activeMode?: DocumentToolMode;
     activePane?: DocumentToolMode;
@@ -358,6 +367,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       return;
     }
     const savedStandardPanels = savePanelsIfEnteringSplit();
+    closeEditorPanelsForSplit();
     const layout = buildStandardPaneLayout(
       ws.tabOrder,
       ws.rememberSplitTabLayout,
@@ -413,6 +423,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (!rightSheet) return false;
 
       const savedStandardPanels = savePanelsIfEnteringSplit();
+      closeEditorPanelsForSplit();
       set({
         layoutMode: 'split',
         splitKind: 'document',
@@ -444,6 +455,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     if (!rightPage) return false;
 
     const savedStandardPanels = savePanelsIfEnteringSplit();
+    closeEditorPanelsForSplit();
     set({
       layoutMode: 'split',
       splitKind: 'document',
