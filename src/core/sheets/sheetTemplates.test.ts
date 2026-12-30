@@ -78,16 +78,16 @@ describe('Sheet Templates (references/excel/templates.xlsx)', () => {
       expect(wbAfterAdd.sheets.length).toBe(initialCount + 1);
       const addedSheet = wbAfterAdd.sheets.find((s) => s.id === addedId);
       expect(addedSheet).toBeDefined();
-      expect(addedSheet!.name).toBe('1A4 (25 Pair)');
+      expect(addedSheet!.name).toBe('Sheet2');
       expect(addedSheet!.hidden).toBe(false);
       expect(wbAfterAdd.activeSheetId).toBe(addedId);
       expect(Object.keys(addedSheet!.cells).length).toBeGreaterThan(600);
 
-      // Adding the same template a second time creates a unique name
+      // Adding the same template a second time follows the normal SheetN convention
       const secondId = useSheetStore.getState().addWorksheet(undefined, '1a4-25-pair');
       const wbAfterSecond = getActiveWorkbook();
       expect(wbAfterSecond.sheets.find((s) => s.id === secondId)?.name).toBe(
-        '1A4 (25 Pair) (2)',
+        'Sheet3',
       );
 
       // Undo removes the second sheet cleanly

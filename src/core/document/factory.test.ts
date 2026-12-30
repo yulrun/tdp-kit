@@ -441,6 +441,7 @@ describe('StyleSheet, Shape, Connector, Master, Page, and Document factories', (
 
     const doc = createDocument({ title: 'Architecture', sourceFormat: 'new' });
     expect(doc.metadata.title).toBe('Architecture');
+    expect(doc.metadata.creator).toBe('TDP Office');
     expect(doc.metadata.fileName).toBe('Architecture.vsdx');
     expect(doc.metadata.sourceFormat).toBe('new');
     expect(doc.pages).toHaveLength(1);

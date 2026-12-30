@@ -1023,7 +1023,7 @@ export function createDocument(options?: CreateDocumentOptions): VDocument {
   const title = options?.title ?? 'Drawing1';
   const metadata: VDocumentMetadata = {
     title,
-    creator: options?.creator ?? 'OpenVisio Pro',
+    creator: options?.creator ?? 'TDP Office',
     createdAt: now,
     modifiedAt: now,
     sourceFormat: options?.sourceFormat ?? 'new',

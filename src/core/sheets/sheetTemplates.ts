@@ -8,7 +8,11 @@ import {
   GENERATED_SHEET_TEMPLATES,
   GENERATED_SHEET_TEMPLATE_STYLES,
 } from './sheetTemplatesData';
-import { cloneWorksheet, getOrCreateStyleId } from './workbookFactory';
+import {
+  cloneWorksheet,
+  getNextWorksheetName,
+  getOrCreateStyleId,
+} from './workbookFactory';
 
 export interface SheetTemplateOption {
   id: string;
@@ -69,7 +73,7 @@ export function instantiateSheetFromTemplate(
   sheet.sheetId = newSheetId;
   sheet.hidden = false;
   sheet.name =
-    explicitName?.trim() || getUniqueTemplateSheetName(wb.sheets, entry.label);
+    explicitName?.trim() || getNextWorksheetName(wb.sheets);
 
   // Remap template styleIds onto target workbook styles without mutating wb.styles
   const draftWb: SWorkbook = {

@@ -162,6 +162,7 @@ export function createEmptyWorkbook(
     metadata: {
       fileName,
       title: getBaseWorkbookTitle(fileName),
+      creator: 'TDP Office',
       createdAt: now,
       modifiedAt: now,
       sourceFormat,
