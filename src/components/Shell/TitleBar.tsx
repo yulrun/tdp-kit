@@ -398,6 +398,13 @@ export function TitleBar() {
         run: () => useWorkspaceStore.getState().toggleSheetInspectorPane(),
       },
       {
+        id: 'sheet-fit-used',
+        label: 'Center & Fit Used Sheet',
+        keywords: 'zoom fit center used active sheet window',
+        shortcut: 'Ctrl+Shift+W',
+        run: () => useSheetStore.getState().fitUsedSheetToViewport(),
+      },
+      {
         id: 'sheet-split-view',
         label: layoutMode === 'split' ? 'Exit Split View' : 'Split View (Visio | Sheets)',
         keywords: 'split view dual workspace visio sheets side by side',

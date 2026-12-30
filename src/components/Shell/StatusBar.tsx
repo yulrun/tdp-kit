@@ -55,6 +55,7 @@ export function StatusBar() {
   const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
   const sheetZoom = useSheetStore((s) => s.zoom);
   const setSheetZoom = useSheetStore((s) => s.setZoom);
+  const fitUsedSheetToViewport = useSheetStore((s) => s.fitUsedSheetToViewport);
   const sheetStatusMessage = useSheetStore((s) => s.statusMessage);
   const setSheetStatusMessage = useSheetStore((s) => s.setStatusMessage);
   const sheetSelection = useSheetStore((s) => s.selection);
@@ -218,6 +219,15 @@ export function StatusBar() {
               className="w-10 rounded px-1 text-right tabular-nums hover:bg-[#E1DFDD] hover:text-[#185A36]"
             >
               {Math.round(sheetZoom * 100)}%
+            </button>
+            <button
+              type="button"
+              data-testid="sheet-fit-used-button"
+              onClick={() => fitUsedSheetToViewport()}
+              title="Fit & Center Used Sheet (Ctrl+Shift+W)"
+              className="rounded p-0.5 hover:bg-[#E1DFDD] hover:text-[#185A36]"
+            >
+              <Maximize2 className="h-3 w-3" />
             </button>
           </div>
         </div>

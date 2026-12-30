@@ -884,4 +884,43 @@ describe('flexible standard split & document split screen', () => {
     expect(useEditorStore.getState().showInspectorPane).toBe(true);
     expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(true);
   });
+
+  it('triggers distinct fitUsedRequest nonces for centering the active sheet and resets on resetStore', () => {
+    const store = useSheetStore.getState();
+    store.newWorkbook('FitUsedTest.xlsx');
+    expect(useSheetStore.getState().fitUsedRequest).toBeNull();
+
+    store.fitUsedSheetToViewport();
+    const first = useSheetStore.getState().fitUsedRequest;
+    expect(first).not.toBeNull();
+    expect(typeof first!.nonce).toBe('number');
+
+    store.fitUsedSheetToViewport();
+    const second = useSheetStore.getState().fitUsedRequest;
+    expect(second).not.toBeNull();
+    expect(second!.nonce).not.toBe(first!.nonce);
+
+    store.resetStore();
+    expect(useSheetStore.getState().fitUsedRequest).toBeNull();
+  });
+
+  it('updates only the focused pane zoom in Document Split Screen when focusing synchronously before setZoom', () => {
+    const ws = useWorkspaceStore.getState();
+    ws.createNewSpreadsheet('WheelZoom.xlsx');
+    const sheetStore = useSheetStore.getState();
+    sheetStore.addWorksheet('Sheet2');
+    ws.setActiveMode('sheet');
+    expect(ws.enterDocumentSplit()).toBe(true);
+
+    // Focus left and zoom
+    ws.focusPane('left');
+    useSheetStore.getState().setZoom(1.12);
+    expect(useWorkspaceStore.getState().documentSplitZooms).toEqual({ left: 1.12, right: 1 });
+
+    // Simulate wheeling over unfocused right pane: focusPane('right') then setZoom(1.34)
+    ws.focusPane('right');
+    useSheetStore.getState().setZoom(1.34);
+    expect(useWorkspaceStore.getState().focusedPane).toBe('right');
+    expect(useWorkspaceStore.getState().documentSplitZooms).toEqual({ left: 1.12, right: 1.34 });
+  });
 });

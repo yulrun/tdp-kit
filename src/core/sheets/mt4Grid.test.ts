@@ -41,6 +41,7 @@ import {
   colWidthUnitsToPx,
   computeAutoFitColWidthUnits,
   computeAutoFitRowHeightPt,
+  computeFitUsedSheetLayout,
   computeVirtualDimensions,
   expandRangeForMerges,
   findIndexAtOffset,
@@ -48,6 +49,7 @@ import {
   getColWidthPx,
   getMergeContainingCell,
   getRowHeightPx,
+  getWorksheetUsedRange,
   normalizeSelectionForMerges,
   pxToColWidthUnits,
   pxToRowHeightPt,
@@ -718,5 +720,158 @@ describe('merge-aware selection and navigation', () => {
       endRow: 3,
       endCol: dims.colCount - 1,
     });
+  });
+});
+
+describe('used range & fit/center viewport layout', () => {
+  it('returns null for an empty worksheet and ignores default-styled empty cells', () => {
+    const wb = makeWorkbook();
+    const ws = getSheet(wb);
+    expect(getWorksheetUsedRange(ws)).toBeNull();
+
+    setCell(ws, 4, 4, { value: null, type: 'empty', styleId: 'default' });
+    setCell(ws, 8, 2, { value: null, type: 'empty' });
+    expect(getWorksheetUsedRange(ws)).toBeNull();
+
+    const emptyFit = computeFitUsedSheetLayout({
+      worksheet: ws,
+      viewportWidth: 1000,
+      viewportHeight: 600,
+      showHeadings: true,
+    });
+    expect(emptyFit).toEqual({ zoom: 1, scrollLeft: 0, scrollTop: 0, usedRange: null });
+  });
+
+  it('computes tight bounds across offset cells, merged ranges, and drawings', () => {
+    const wb = makeWorkbook();
+    const ws = getSheet(wb);
+    setCell(ws, 5, 3, { value: 'Start', type: 'string' });
+    setCell(ws, 12, 8, { value: 42, type: 'number' });
+    ws.merges.push({ startRow: 10, startCol: 1, endRow: 15, endCol: 4 });
+    ws.drawings = [
+      {
+        id: 'd-two',
+        kind: 'shape',
+        preset: 'rect',
+        anchor: {
+          type: 'twoCell',
+          from: { row: 2, col: 6, rowOffEmu: 0, colOffEmu: 0 },
+          to: { row: 4, col: 11, rowOffEmu: 0, colOffEmu: 0 },
+        },
+      },
+      {
+        id: 'd-one',
+        kind: 'shape',
+        preset: 'rect',
+        anchor: {
+          type: 'oneCell',
+          from: { row: 18, col: 2, rowOffEmu: 0, colOffEmu: 0 },
+          widthEmu: 9525 * 200,
+          heightEmu: 9525 * 50,
+        },
+      },
+    ];
+
+    const range = getWorksheetUsedRange(ws);
+    expect(range).not.toBeNull();
+    expect(range!.minRow).toBe(2);
+    expect(range!.minCol).toBe(1);
+    expect(range!.maxCol).toBe(11);
+    expect(range!.maxRow).toBeGreaterThanOrEqual(20);
+  });
+
+  it('keeps an offset small range at 100% zoom and centers it in the viewport', () => {
+    const wb = makeWorkbook();
+    const ws = getSheet(wb);
+    setCell(ws, 30, 10, { value: 'TopLeft', type: 'string' });
+    setCell(ws, 35, 13, { value: 'BottomRight', type: 'string' });
+
+    const fit = computeFitUsedSheetLayout({
+      worksheet: ws,
+      viewportWidth: 1000,
+      viewportHeight: 600,
+      showHeadings: true,
+    });
+    expect(fit.zoom).toBe(1);
+    expect(fit.scrollLeft).toBeGreaterThan(0);
+    expect(fit.scrollTop).toBeGreaterThan(0);
+
+    const colLayout = buildAxisLayout(14, (c) => getColWidthPx(ws, c, 1));
+    const rowLayout = buildAxisLayout(36, (r) => getRowHeightPx(ws, r, 1));
+    const availW = 1000 - 46;
+    const availH = 600 - 24;
+    const expectedCenterX = (colLayout.offsets[10] + colLayout.offsets[14]) / 2;
+    const expectedCenterY = (rowLayout.offsets[30] + rowLayout.offsets[36]) / 2;
+    expect(fit.scrollLeft).toBe(Math.round(expectedCenterX - availW / 2));
+    expect(fit.scrollTop).toBe(Math.round(expectedCenterY - availH / 2));
+  });
+
+  it('scales down a wide/tall used range into [0.25, 1] so it fits the viewport', () => {
+    const wb = makeWorkbook();
+    const ws = getSheet(wb);
+    setCell(ws, 0, 0, { value: 'A1', type: 'string' });
+    setCell(ws, 19, 15, { value: 'P20', type: 'string' });
+
+    const fit = computeFitUsedSheetLayout({
+      worksheet: ws,
+      viewportWidth: 800,
+      viewportHeight: 500,
+      showHeadings: true,
+    });
+    expect(fit.zoom).toBeLessThan(1);
+    expect(fit.zoom).toBeGreaterThanOrEqual(0.25);
+
+    const rowLayout = buildAxisLayout(20, (r) => getRowHeightPx(ws, r, fit.zoom));
+    const colLayout = buildAxisLayout(16, (c) => getColWidthPx(ws, c, fit.zoom));
+    expect(colLayout.totalSize).toBeLessThanOrEqual(800 - 46);
+    expect(rowLayout.totalSize).toBeLessThanOrEqual(500 - 24);
+  });
+
+  it('clamps zoom to 0.25 for very large used ranges and aligns near the top-left of used space', () => {
+    const wb = makeWorkbook();
+    const ws = getSheet(wb);
+    setCell(ws, 10, 5, { value: 'Start', type: 'string' });
+    setCell(ws, 250, 80, { value: 'FarEnd', type: 'string' });
+
+    const fit = computeFitUsedSheetLayout({
+      worksheet: ws,
+      viewportWidth: 700,
+      viewportHeight: 450,
+      showHeadings: true,
+    });
+    expect(fit.zoom).toBe(0.25);
+    const colLayout = buildAxisLayout(81, (c) => getColWidthPx(ws, c, 0.25));
+    const rowLayout = buildAxisLayout(251, (r) => getRowHeightPx(ws, r, 0.25));
+    expect(fit.scrollLeft).toBeGreaterThan(0);
+    expect(fit.scrollLeft).toBeLessThanOrEqual(colLayout.offsets[5]);
+    expect(fit.scrollTop).toBeGreaterThan(0);
+    expect(fit.scrollTop).toBeLessThanOrEqual(rowLayout.offsets[10]);
+  });
+
+  it('accounts for frozen rows and columns when centering used cells', () => {
+    const wb = makeWorkbook();
+    const ws = getSheet(wb);
+    ws.frozenRows = 2;
+    ws.frozenCols = 1;
+    setCell(ws, 20, 8, { value: 'Data', type: 'string' });
+    setCell(ws, 25, 11, { value: 'End', type: 'string' });
+
+    const fit = computeFitUsedSheetLayout({
+      worksheet: ws,
+      viewportWidth: 900,
+      viewportHeight: 550,
+      showHeadings: true,
+    });
+    expect(fit.zoom).toBe(1);
+    expect(fit.scrollLeft).toBeGreaterThan(0);
+    expect(fit.scrollTop).toBeGreaterThan(0);
+
+    const colLayout = buildAxisLayout(12, (c) => getColWidthPx(ws, c, 1));
+    const frozenW = colLayout.offsets[1];
+    const usedLeftInScroll = colLayout.offsets[8] - frozenW;
+    const usedRightInScroll = colLayout.offsets[12] - frozenW;
+    const availScrollW = 900 - (46 + frozenW);
+    expect(fit.scrollLeft).toBeLessThanOrEqual(usedLeftInScroll);
+    expect(fit.scrollLeft + availScrollW).toBeGreaterThanOrEqual(usedRightInScroll);
   });
 });

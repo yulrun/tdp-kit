@@ -24,6 +24,7 @@ import {
   IndentIncrease,
   Italic,
   Link2,
+  Maximize2,
   Merge,
   MessageSquarePlus,
   PaintBucket,
@@ -173,6 +174,7 @@ export function SheetRibbon() {
   const updatePrintSetup = useSheetStore((s) => s.updatePrintSetup);
   const drawingToolMode = useSheetStore((s) => s.drawingToolMode);
   const setDrawingToolMode = useSheetStore((s) => s.setDrawingToolMode);
+  const fitUsedSheetToViewport = useSheetStore((s) => s.fitUsedSheetToViewport);
 
   const activeMode = useWorkspaceStore((s) => s.activeMode);
   const layoutMode = useWorkspaceStore((s) => s.layoutMode);
@@ -1205,6 +1207,13 @@ export function SheetRibbon() {
               </RibbonGroup>
 
               <RibbonGroup title="Panes & Window">
+                <RibbonLargeButton
+                  theme={theme}
+                  icon={<Maximize2 className="h-[18px] w-[18px]" />}
+                  label="Center Sheet"
+                  title="Fit and center active/used sheet area on screen (Ctrl+Shift+W)"
+                  onClick={() => fitUsedSheetToViewport()}
+                />
                 <RibbonLargeButton
                   theme={theme}
                   dataTrigger

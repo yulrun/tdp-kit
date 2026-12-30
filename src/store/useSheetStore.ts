@@ -281,6 +281,7 @@ export interface SheetStoreState {
   findReplaceMode: 'find' | 'replace';
   showPrintPreview: boolean;
   zoom: number;
+  fitUsedRequest: { nonce: number } | null;
   statusMessage: string | null;
   activeCell: SCellRef;
   selection: SRangeRef;
@@ -419,6 +420,7 @@ export interface SheetStoreState {
   ) => number;
 
   setZoom: (zoom: number) => void;
+  fitUsedSheetToViewport: () => void;
   setStatusMessage: (msg: string | null) => void;
   resetStore: () => void;
 }
@@ -439,6 +441,7 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
   findReplaceMode: 'find',
   showPrintPreview: false,
   zoom: 1,
+  fitUsedRequest: null,
   statusMessage: null,
   activeCell: DEFAULT_CELL_REF,
   selection: DEFAULT_SELECTION,
@@ -2744,6 +2747,10 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     }));
   },
 
+  fitUsedSheetToViewport: () => {
+    set({ fitUsedRequest: { nonce: Date.now() + Math.random() } });
+  },
+
   setStatusMessage: (msg) => set({ statusMessage: msg }),
 
   resetStore: () => {
@@ -2767,6 +2774,7 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       findReplaceMode: 'find',
       showPrintPreview: false,
       zoom: 1,
+      fitUsedRequest: null,
       statusMessage: null,
       activeCell: DEFAULT_CELL_REF,
       selection: DEFAULT_SELECTION,

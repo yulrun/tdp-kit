@@ -50,10 +50,12 @@ import {
   buildMergeLookup,
   COL_HEADER_HEIGHT_PX,
   colWidthUnitsToPx,
+  computeFitUsedSheetLayout,
   computeVirtualDimensions,
   DEFAULT_COL_WIDTH_CHARS,
   DEFAULT_ROW_HEIGHT_PT,
   expandRangeForMerges,
+  findIndexAtOffset,
   findVisibleRange,
   getColWidthPx,
   getMergeContainingCell,
@@ -152,6 +154,10 @@ export interface SheetGridProps {
   onDeleteDrawingShape?: (id: string) => void;
   onCancelDrawingMode?: () => void;
   onDrawingContextMenu?: (e: ReactMouseEvent, shapeId: string) => void;
+  isFocusedPane?: boolean;
+  onFocusPane?: () => void;
+  onZoomChange?: (zoom: number) => void;
+  fitUsedRequest?: { nonce: number } | null;
 }
 
 const ROW_OVERSCAN = 6;
@@ -263,6 +269,10 @@ export function SheetGrid({
   onDeleteDrawingShape,
   onCancelDrawingMode,
   onDrawingContextMenu,
+  isFocusedPane = true,
+  onFocusPane,
+  onZoomChange,
+  fitUsedRequest = null,
 }: SheetGridProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cellEditorRef = useRef<HTMLTextAreaElement | null>(null);
@@ -276,6 +286,7 @@ export function SheetGrid({
   });
   const [resizeDrag, setResizeDrag] = useState<ResizeDragState | null>(null);
   const [fillPreview, setFillPreview] = useState<SRangeRef | null>(null);
+  const [isPanning, setIsPanning] = useState(false);
   const [cellAcIdx, setCellAcIdx] = useState(0);
   const [cellAcDismissedFor, setCellAcDismissedFor] = useState<string | null>(null);
   const [filterPopover, setFilterPopover] = useState<{
@@ -323,6 +334,32 @@ export function SheetGrid({
     shiftFocusRef.current = null;
   }, [activeCell.row, activeCell.col]);
   const fillDragRef = useRef<{ source: SRangeRef } | null>(null);
+  const panDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startScrollLeft: number;
+    startScrollTop: number;
+  } | null>(null);
+  const zoomAnchorRef = useRef<{
+    row: number;
+    rowFrac: number;
+    col: number;
+    colFrac: number;
+    relX: number;
+    relY: number;
+    inScrollX: boolean;
+    inScrollY: boolean;
+  } | null>(null);
+  const pendingFitScrollRef = useRef<{ left: number; top: number } | null>(null);
+  const lastAppliedFitNonceRef = useRef<number | null>(fitUsedRequest?.nonce ?? null);
+  const latestZoomRef = useRef(zoom);
+  latestZoomRef.current = zoom;
+  const isFocusedPaneRef = useRef(isFocusedPane);
+  isFocusedPaneRef.current = isFocusedPane;
+  const onFocusPaneRef = useRef(onFocusPane);
+  onFocusPaneRef.current = onFocusPane;
+  const onZoomChangeRef = useRef(onZoomChange);
+  onZoomChangeRef.current = onZoomChange;
   const [drawLineDraft, setDrawLineDraft] = useState<{
     sx: number;
     sy: number;
@@ -411,8 +448,31 @@ export function SheetGrid({
 
   const normSelection = useMemo(() => normalizeRange(selection), [selection]);
 
+  const layoutMetricsRef = useRef({
+    rowLayout,
+    colLayout,
+    rowHeaderW,
+    colHeaderH,
+    leftBandW,
+    topBandH,
+    frozenRows,
+    frozenCols,
+  });
+  layoutMetricsRef.current = {
+    rowLayout,
+    colLayout,
+    rowHeaderW,
+    colHeaderH,
+    leftBandW,
+    topBandH,
+    frozenRows,
+    frozenCols,
+  };
+
   // Reset scroll offset on sheet switch
   useEffect(() => {
+    zoomAnchorRef.current = null;
+    pendingFitScrollRef.current = null;
     const el = containerRef.current;
     if (el) {
       el.scrollTop = 0;
@@ -420,6 +480,140 @@ export function SheetGrid({
       setViewport((v) => ({ ...v, scrollTop: 0, scrollLeft: 0 }));
     }
   }, [workbookId, worksheet.id]);
+
+  // Restore scroll position after zoom-to-cursor or fit/center layout commit
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    if (pendingFitScrollRef.current) {
+      const target = pendingFitScrollRef.current;
+      pendingFitScrollRef.current = null;
+      el.scrollLeft = target.left;
+      el.scrollTop = target.top;
+      setViewport((prev) => ({
+        ...prev,
+        scrollLeft: el.scrollLeft,
+        scrollTop: el.scrollTop,
+        width: el.clientWidth || prev.width,
+        height: el.clientHeight || prev.height,
+      }));
+      return;
+    }
+
+    if (zoomAnchorRef.current) {
+      const anchor = zoomAnchorRef.current;
+      zoomAnchorRef.current = null;
+      const c = Math.min(Math.max(0, colLayout.count - 1), Math.max(0, anchor.col));
+      const r = Math.min(Math.max(0, rowLayout.count - 1), Math.max(0, anchor.row));
+      const newContentX =
+        colLayout.offsets[c] + anchor.colFrac * (colLayout.offsets[c + 1] - colLayout.offsets[c]);
+      const newContentY =
+        rowLayout.offsets[r] + anchor.rowFrac * (rowLayout.offsets[r + 1] - rowLayout.offsets[r]);
+      const targetRelX = anchor.inScrollX ? anchor.relX : leftBandW;
+      const targetRelY = anchor.inScrollY ? anchor.relY : topBandH;
+      el.scrollLeft = Math.max(0, Math.round(rowHeaderW + newContentX - targetRelX));
+      el.scrollTop = Math.max(0, Math.round(colHeaderH + newContentY - targetRelY));
+      setViewport((prev) => ({
+        ...prev,
+        scrollLeft: el.scrollLeft,
+        scrollTop: el.scrollTop,
+        width: el.clientWidth || prev.width,
+        height: el.clientHeight || prev.height,
+      }));
+    }
+  }, [zoom, rowLayout, colLayout, rowHeaderW, colHeaderH, leftBandW, topBandH]);
+
+  // Ctrl/Cmd + Scroll Wheel zoom-to-cursor (non-passive to suppress browser zoom)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      if (e.deltaY === 0 || !onZoomChangeRef.current) return;
+
+      const currentZoom = latestZoomRef.current;
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const nextZoom = Math.max(0.25, Math.min(4, Math.round(currentZoom * factor * 100) / 100));
+
+      if (!isFocusedPaneRef.current) {
+        onFocusPaneRef.current?.();
+      }
+      if (nextZoom === currentZoom) return;
+
+      pendingFitScrollRef.current = null;
+      if (!zoomAnchorRef.current) {
+        const metrics = layoutMetricsRef.current;
+        const rect = el.getBoundingClientRect();
+        const relX = e.clientX - rect.left;
+        const relY = e.clientY - rect.top;
+        const inScrollX = relX > metrics.leftBandW;
+        const inScrollY = relY > metrics.topBandH;
+        const effectiveRelX = inScrollX ? relX : metrics.leftBandW;
+        const effectiveRelY = inScrollY ? relY : metrics.topBandH;
+        const contentX = effectiveRelX - metrics.rowHeaderW + el.scrollLeft;
+        const contentY = effectiveRelY - metrics.colHeaderH + el.scrollTop;
+        const col = findIndexAtOffset(metrics.colLayout, contentX, metrics.frozenCols);
+        const colSpan = Math.max(1, metrics.colLayout.offsets[col + 1] - metrics.colLayout.offsets[col]);
+        const colFrac = Math.max(0, Math.min(1, (contentX - metrics.colLayout.offsets[col]) / colSpan));
+        const row = findIndexAtOffset(metrics.rowLayout, contentY, metrics.frozenRows);
+        const rowSpan = Math.max(1, metrics.rowLayout.offsets[row + 1] - metrics.rowLayout.offsets[row]);
+        const rowFrac = Math.max(0, Math.min(1, (contentY - metrics.rowLayout.offsets[row]) / rowSpan));
+        zoomAnchorRef.current = {
+          row,
+          rowFrac,
+          col,
+          colFrac,
+          relX,
+          relY,
+          inScrollX,
+          inScrollY,
+        };
+      }
+
+      latestZoomRef.current = nextZoom;
+      onZoomChangeRef.current(nextZoom);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Fit & Center Used Sheet request (scoped to focused pane)
+  useEffect(() => {
+    if (!fitUsedRequest) return;
+    if (lastAppliedFitNonceRef.current === fitUsedRequest.nonce) return;
+    lastAppliedFitNonceRef.current = fitUsedRequest.nonce;
+    if (!isFocusedPane) return;
+
+    const el = containerRef.current;
+    if (!el) return;
+
+    const result = computeFitUsedSheetLayout({
+      worksheet,
+      viewportWidth: el.clientWidth || viewport.width || 1000,
+      viewportHeight: el.clientHeight || viewport.height || 600,
+      showHeadings,
+    });
+    zoomAnchorRef.current = null;
+
+    if (result.zoom !== zoom && onZoomChangeRef.current) {
+      pendingFitScrollRef.current = { left: result.scrollLeft, top: result.scrollTop };
+      latestZoomRef.current = result.zoom;
+      onZoomChangeRef.current(result.zoom);
+    } else {
+      pendingFitScrollRef.current = null;
+      el.scrollLeft = result.scrollLeft;
+      el.scrollTop = result.scrollTop;
+      setViewport((prev) => ({
+        ...prev,
+        scrollLeft: el.scrollLeft,
+        scrollTop: el.scrollTop,
+        width: el.clientWidth || prev.width,
+        height: el.clientHeight || prev.height,
+      }));
+    }
+  }, [fitUsedRequest, isFocusedPane, worksheet, showHeadings, zoom, viewport.width, viewport.height]);
 
   // Observe container size
   useLayoutEffect(() => {
@@ -895,9 +1089,21 @@ export function SheetGrid({
     ],
   );
 
-  // Global mousemove/mouseup for selection drags & fill handle drags
+  // Global mousemove/mouseup for middle-mouse pan, selection drags & fill handle drags
   useEffect(() => {
     const onWindowMove = (e: MouseEvent) => {
+      if (panDragRef.current) {
+        const el = containerRef.current;
+        if (el) {
+          const dx = e.clientX - panDragRef.current.startClientX;
+          const dy = e.clientY - panDragRef.current.startClientY;
+          el.scrollLeft = Math.max(0, panDragRef.current.startScrollLeft - dx);
+          el.scrollTop = Math.max(0, panDragRef.current.startScrollTop - dy);
+          handleScroll();
+        }
+        return;
+      }
+
       if (fillDragRef.current) {
         const hit = getCellFromPointer(e.clientX, e.clientY);
         if (!hit) return;
@@ -962,7 +1168,15 @@ export function SheetGrid({
       }
     };
 
+    const stopPanning = () => {
+      if (panDragRef.current) {
+        panDragRef.current = null;
+        setIsPanning(false);
+      }
+    };
+
     const onWindowUp = () => {
+      stopPanning();
       if (fillDragRef.current) {
         const src = fillDragRef.current.source;
         fillDragRef.current = null;
@@ -993,11 +1207,13 @@ export function SheetGrid({
 
     window.addEventListener('mousemove', onWindowMove);
     window.addEventListener('mouseup', onWindowUp);
+    window.addEventListener('blur', stopPanning);
     return () => {
       window.removeEventListener('mousemove', onWindowMove);
       window.removeEventListener('mouseup', onWindowUp);
+      window.removeEventListener('blur', stopPanning);
     };
-  }, [getCellFromPointer, onSelect, onFillRange, onInsertOrReplaceFormulaRef, onFinalizeFormulaRefDrag, rowCount, colCount]);
+  }, [getCellFromPointer, handleScroll, onSelect, onFillRange, onInsertOrReplaceFormulaRef, onFinalizeFormulaRefDrag, rowCount, colCount]);
 
   // Column / row header drag-resize handlers (pointer capture)
   const startColResize = (e: ReactPointerEvent<HTMLDivElement>, colIdx: number) => {
@@ -2904,6 +3120,30 @@ export function SheetGrid({
     onPaste({ text, html });
   };
 
+  const handleContainerMouseDownCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isFocusedPane) {
+      onFocusPane?.();
+    }
+    const el = containerRef.current;
+    if (!el) return;
+    panDragRef.current = {
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startScrollLeft: el.scrollLeft,
+      startScrollTop: el.scrollTop,
+    };
+    setIsPanning(true);
+  };
+
+  const handleContainerAuxClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.button === 1) {
+      e.preventDefault();
+    }
+  };
+
   const activeInMain = activeCell.row >= frozenRows && activeCell.col >= frozenCols;
   const activeInTop = activeCell.row < frozenRows && activeCell.col >= frozenCols;
   const activeInLeft = activeCell.row >= frozenRows && activeCell.col < frozenCols;
@@ -2921,10 +3161,12 @@ export function SheetGrid({
         data-testid="sheet-grid"
         aria-label={`Worksheet ${worksheet.name}`}
         onScroll={handleScroll}
+        onMouseDownCapture={handleContainerMouseDownCapture}
+        onAuxClick={handleContainerAuxClick}
         onKeyDown={handleGridKeyDown}
         onPaste={handlePasteEvent}
         className={`relative flex-1 overflow-auto bg-[#E6E6E6] outline-none select-none ${
-          formatPainterActive ? 'cursor-crosshair' : ''
+          isPanning ? 'cursor-grabbing' : formatPainterActive ? 'cursor-crosshair' : ''
         }`}
       >
         <div

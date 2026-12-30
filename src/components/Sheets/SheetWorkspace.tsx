@@ -82,6 +82,8 @@ export function SheetWorkspace({
   const formatPainterStyle = useSheetStore((s) => s.formatPainterStyle);
   const formulaAudit = useSheetStore((s) => s.formulaAudit);
   const storeZoom = useSheetStore((s) => s.zoom);
+  const setZoom = useSheetStore((s) => s.setZoom);
+  const fitUsedRequest = useSheetStore((s) => s.fitUsedRequest);
   const storeActiveCell = useSheetStore((s) => s.activeCell);
   const storeSelection = useSheetStore((s) => s.selection);
   const clipboard = useSheetStore((s) => s.clipboard);
@@ -994,6 +996,13 @@ export function SheetWorkspace({
         onDrawingContextMenu={(e, shapeId) =>
           setContextMenu({ kind: 'drawing', x: e.clientX, y: e.clientY, row: 0, col: 0, shapeId })
         }
+        isFocusedPane={isFocusedPane}
+        onFocusPane={onFocusPane}
+        fitUsedRequest={fitUsedRequest}
+        onZoomChange={(nextZoom) => {
+          if (!isFocusedPane) onFocusPane?.();
+          setZoom(nextZoom);
+        }}
       />
 
       {/* Bottom Worksheet Tabs */}

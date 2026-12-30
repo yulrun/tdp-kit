@@ -5,7 +5,7 @@
  */
 
 import type { SCellRef, SCellStyle, SMergedRange, SRangeRef, SWorksheet } from '../../types/sheets';
-import { cellKey, MAX_EXCEL_COLS, MAX_EXCEL_ROWS, normalizeRange } from './cellAddress';
+import { cellKey, MAX_EXCEL_COLS, MAX_EXCEL_ROWS, normalizeRange, parseCellKey } from './cellAddress';
 import { formatCellValueWithStyle } from './numberFormat';
 import { getWorksheetUsedBounds } from './workbookFactory';
 
@@ -472,4 +472,234 @@ export function computeAutoFitRowHeightPt(
   }
 
   return Math.round(Math.max(14, Math.min(400, maxPt)) * 10) / 10;
+}
+
+const EMU_PER_PX_96DPI = 9525;
+
+export interface WorksheetUsedRange {
+  minRow: number;
+  maxRow: number;
+  minCol: number;
+  maxCol: number;
+}
+
+/**
+ * Computes the tight 0-based bounding range of active/used content on a worksheet
+ * across populated/styled cells, merged ranges, and DrawingML shapes.
+ * Returns `null` when the worksheet is completely empty.
+ */
+export function getWorksheetUsedRange(ws: SWorksheet): WorksheetUsedRange | null {
+  let minRow = Infinity;
+  let maxRow = -1;
+  let minCol = Infinity;
+  let maxCol = -1;
+
+  const expand = (r0: number, c0: number, r1 = r0, c1 = c0) => {
+    const loR = Math.max(0, Math.min(r0, r1));
+    const hiR = Math.max(0, Math.max(r0, r1));
+    const loC = Math.max(0, Math.min(c0, c1));
+    const hiC = Math.max(0, Math.max(c0, c1));
+    if (loR < minRow) minRow = loR;
+    if (hiR > maxRow) maxRow = hiR;
+    if (loC < minCol) minCol = loC;
+    if (hiC > maxCol) maxCol = hiC;
+  };
+
+  for (const [key, cell] of Object.entries(ws.cells)) {
+    if (
+      cell.type === 'empty' &&
+      !cell.formula &&
+      (!cell.styleId || cell.styleId === 'default') &&
+      !cell.comment &&
+      !cell.hyperlink
+    ) {
+      continue;
+    }
+    const ref = parseCellKey(key);
+    if (!ref) continue;
+    expand(ref.row, ref.col);
+  }
+
+  for (const merge of ws.merges) {
+    expand(merge.startRow, merge.startCol, merge.endRow, merge.endCol);
+  }
+
+  const defaultColPx = Math.max(1, colWidthUnitsToPx(ws.defaultColWidth ?? DEFAULT_COL_WIDTH_CHARS, 1));
+  const defaultRowPx = Math.max(1, rowHeightPtToPx(ws.defaultRowHeight ?? DEFAULT_ROW_HEIGHT_PT, 1));
+
+  for (const shape of ws.drawings ?? []) {
+    if (shape.anchor.type === 'twoCell') {
+      expand(
+        shape.anchor.from.row,
+        shape.anchor.from.col,
+        shape.anchor.to.row,
+        shape.anchor.to.col,
+      );
+    } else if (shape.anchor.type === 'oneCell') {
+      const widthPx = Math.max(0, shape.anchor.widthEmu / EMU_PER_PX_96DPI);
+      const heightPx = Math.max(0, shape.anchor.heightEmu / EMU_PER_PX_96DPI);
+      const colSpan = Math.max(1, Math.ceil(widthPx / defaultColPx));
+      const rowSpan = Math.max(1, Math.ceil(heightPx / defaultRowPx));
+      expand(
+        shape.anchor.from.row,
+        shape.anchor.from.col,
+        shape.anchor.from.row + rowSpan - 1,
+        shape.anchor.from.col + colSpan - 1,
+      );
+    } else if (shape.anchor.type === 'absolute') {
+      const startCol = Math.max(0, Math.floor(shape.anchor.xEmu / EMU_PER_PX_96DPI / defaultColPx));
+      const startRow = Math.max(0, Math.floor(shape.anchor.yEmu / EMU_PER_PX_96DPI / defaultRowPx));
+      const endCol = Math.max(
+        startCol,
+        Math.ceil((shape.anchor.xEmu + shape.anchor.widthEmu) / EMU_PER_PX_96DPI / defaultColPx) - 1,
+      );
+      const endRow = Math.max(
+        startRow,
+        Math.ceil((shape.anchor.yEmu + shape.anchor.heightEmu) / EMU_PER_PX_96DPI / defaultRowPx) - 1,
+      );
+      expand(startRow, startCol, endRow, endCol);
+    }
+  }
+
+  if (maxRow < 0 || maxCol < 0 || !Number.isFinite(minRow) || !Number.isFinite(minCol)) {
+    return null;
+  }
+
+  return { minRow, maxRow, minCol, maxCol };
+}
+
+export interface FitUsedSheetOptions {
+  worksheet: SWorksheet;
+  viewportWidth: number;
+  viewportHeight: number;
+  showHeadings: boolean;
+  paddingPx?: number;
+  minZoom?: number;
+  maxZoom?: number;
+}
+
+export interface FitUsedSheetResult {
+  zoom: number;
+  scrollLeft: number;
+  scrollTop: number;
+  usedRange: WorksheetUsedRange | null;
+}
+
+/**
+ * Computes the zoom level (clamped to `[minZoom, maxZoom]`, defaulting to `[0.25, 1]`)
+ * and scroll offsets needed to fit and center a worksheet's active/used space inside a viewport.
+ */
+export function computeFitUsedSheetLayout(options: FitUsedSheetOptions): FitUsedSheetResult {
+  const {
+    worksheet,
+    viewportWidth,
+    viewportHeight,
+    showHeadings,
+    paddingPx = 24,
+    minZoom = 0.25,
+    maxZoom = 1,
+  } = options;
+
+  const usedRange = getWorksheetUsedRange(worksheet);
+  if (!usedRange || viewportWidth <= 0 || viewportHeight <= 0) {
+    return { zoom: 1, scrollLeft: 0, scrollTop: 0, usedRange };
+  }
+
+  const { rowCount, colCount } = computeVirtualDimensions(worksheet);
+  const frozenRows = Math.min(Math.max(0, worksheet.frozenRows), Math.max(0, rowCount - 1));
+  const frozenCols = Math.min(Math.max(0, worksheet.frozenCols), Math.max(0, colCount - 1));
+  const axisRows = Math.max(usedRange.maxRow + 1, frozenRows);
+  const axisCols = Math.max(usedRange.maxCol + 1, frozenCols);
+
+  const measureAtZoom = (z: number) => {
+    const rowHeaderW = showHeadings ? Math.max(32, Math.round(ROW_HEADER_WIDTH_PX * z)) : 0;
+    const colHeaderH = showHeadings ? Math.max(20, Math.round(COL_HEADER_HEIGHT_PX * z)) : 0;
+    const rowLayout = buildAxisLayout(axisRows, (r) => getRowHeightPx(worksheet, r, z));
+    const colLayout = buildAxisLayout(axisCols, (c) => getColWidthPx(worksheet, c, z));
+    const frozenW = colLayout.offsets[frozenCols] ?? 0;
+    const frozenH = rowLayout.offsets[frozenRows] ?? 0;
+    const scrollStartCol = Math.max(usedRange.minCol, frozenCols);
+    const scrollStartRow = Math.max(usedRange.minRow, frozenRows);
+    const usedScrollW =
+      usedRange.maxCol >= frozenCols
+        ? Math.max(0, colLayout.offsets[usedRange.maxCol + 1] - colLayout.offsets[scrollStartCol])
+        : 0;
+    const usedScrollH =
+      usedRange.maxRow >= frozenRows
+        ? Math.max(0, rowLayout.offsets[usedRange.maxRow + 1] - rowLayout.offsets[scrollStartRow])
+        : 0;
+    const fitW =
+      usedRange.maxCol < frozenCols
+        ? Math.max(0, colLayout.offsets[usedRange.maxCol + 1] - colLayout.offsets[usedRange.minCol])
+        : frozenW + usedScrollW;
+    const fitH =
+      usedRange.maxRow < frozenRows
+        ? Math.max(0, rowLayout.offsets[usedRange.maxRow + 1] - rowLayout.offsets[usedRange.minRow])
+        : frozenH + usedScrollH;
+    const availW = Math.max(1, viewportWidth - rowHeaderW - paddingPx * 2);
+    const availH = Math.max(1, viewportHeight - colHeaderH - paddingPx * 2);
+    return {
+      rowHeaderW,
+      colHeaderH,
+      rowLayout,
+      colLayout,
+      frozenW,
+      frozenH,
+      scrollStartCol,
+      scrollStartRow,
+      usedScrollW,
+      usedScrollH,
+      fitW,
+      fitH,
+      availW,
+      availH,
+    };
+  };
+
+  const clampZ = (z: number) => Math.max(minZoom, Math.min(maxZoom, Math.round(z * 100) / 100));
+
+  const m1 = measureAtZoom(1);
+  let zoom =
+    m1.fitW <= 0 || m1.fitH <= 0
+      ? 1
+      : clampZ(Math.min(maxZoom, m1.availW / m1.fitW, m1.availH / m1.fitH));
+
+  let m = measureAtZoom(zoom);
+  for (let i = 0; i < 2; i += 1) {
+    if ((m.fitW <= m.availW && m.fitH <= m.availH) || zoom <= minZoom) break;
+    const ratio = Math.min(
+      m.fitW > 0 ? m.availW / m.fitW : 1,
+      m.fitH > 0 ? m.availH / m.fitH : 1,
+    );
+    const nextZ = Math.max(minZoom, Math.floor(zoom * ratio * 100) / 100);
+    if (nextZ >= zoom) break;
+    zoom = nextZ;
+    m = measureAtZoom(zoom);
+  }
+
+  let scrollLeft = 0;
+  if (usedRange.maxCol >= frozenCols && m.usedScrollW > 0) {
+    const availScrollW = Math.max(0, viewportWidth - (m.rowHeaderW + m.frozenW));
+    const usedLeft = m.colLayout.offsets[m.scrollStartCol] - m.frozenW;
+    const usedRight = m.colLayout.offsets[usedRange.maxCol + 1] - m.frozenW;
+    if (usedRight - usedLeft <= availScrollW) {
+      scrollLeft = Math.max(0, Math.round((usedLeft + usedRight) / 2 - availScrollW / 2));
+    } else {
+      scrollLeft = Math.max(0, Math.round(usedLeft - Math.min(paddingPx, availScrollW * 0.1)));
+    }
+  }
+
+  let scrollTop = 0;
+  if (usedRange.maxRow >= frozenRows && m.usedScrollH > 0) {
+    const availScrollH = Math.max(0, viewportHeight - (m.colHeaderH + m.frozenH));
+    const usedTop = m.rowLayout.offsets[m.scrollStartRow] - m.frozenH;
+    const usedBottom = m.rowLayout.offsets[usedRange.maxRow + 1] - m.frozenH;
+    if (usedBottom - usedTop <= availScrollH) {
+      scrollTop = Math.max(0, Math.round((usedTop + usedBottom) / 2 - availScrollH / 2));
+    } else {
+      scrollTop = Math.max(0, Math.round(usedTop - Math.min(paddingPx, availScrollH * 0.1)));
+    }
+  }
+
+  return { zoom, scrollLeft, scrollTop, usedRange };
 }

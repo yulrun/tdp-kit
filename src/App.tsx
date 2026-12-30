@@ -270,6 +270,11 @@ export function App() {
           sheetStore.redo();
           return;
         }
+        if (mod && e.shiftKey && key === 'w') {
+          e.preventDefault();
+          sheetStore.fitUsedSheetToViewport();
+          return;
+        }
         return;
       }
 
