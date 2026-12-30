@@ -103,6 +103,7 @@ export function SplitWorkspace() {
   const documentSplitTarget = useWorkspaceStore((s) => s.documentSplitTarget);
   const documentSplitPages = useWorkspaceStore((s) => s.documentSplitPages);
   const documentSplitSheets = useWorkspaceStore((s) => s.documentSplitSheets);
+  const documentSplitZooms = useWorkspaceStore((s) => s.documentSplitZooms);
   const showSheetInspectorPane = useWorkspaceStore((s) => s.showSheetInspectorPane);
 
   const focusPane = useWorkspaceStore((s) => s.focusPane);
@@ -113,6 +114,7 @@ export function SplitWorkspace() {
   const moveTabToPane = useWorkspaceStore((s) => s.moveTabToPane);
   const setDocumentSplitPage = useWorkspaceStore((s) => s.setDocumentSplitPage);
   const setDocumentSplitSheet = useWorkspaceStore((s) => s.setDocumentSplitSheet);
+  const setDocumentSplitZoom = useWorkspaceStore((s) => s.setDocumentSplitZoom);
   const toggleSheetInspectorPane = useWorkspaceStore((s) => s.toggleSheetInspectorPane);
   const createNewVisioDocumentInPane = useWorkspaceStore((s) => s.createNewVisioDocumentInPane);
   const createNewSpreadsheetInPane = useWorkspaceStore((s) => s.createNewSpreadsheetInPane);
@@ -449,17 +451,32 @@ export function SplitWorkspace() {
               )}
             </div>
 
-            {side === 'right' && (
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => exitSplitMode()}
-                title="Exit Document Split Screen"
-                className="flex shrink-0 items-center gap-1 rounded border border-[#C8C6C4] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#323130] hover:bg-[#F3F2F1]"
+                data-testid={`doc-split-zoom-${side}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  focusPane(side);
+                  setDocumentSplitZoom(side, 1);
+                }}
+                title="Pane zoom (click to reset to 100%)"
+                className="shrink-0 rounded border border-transparent px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[#605E5C] hover:border-[#C8C6C4] hover:bg-white hover:text-[#201F1E]"
               >
-                <Columns2 className="h-3 w-3" />
-                <span>Exit Doc Split</span>
+                {Math.round(documentSplitZooms[side] * 100)}%
               </button>
-            )}
+              {side === 'right' && (
+                <button
+                  type="button"
+                  onClick={() => exitSplitMode()}
+                  title="Exit Document Split Screen"
+                  className="flex shrink-0 items-center gap-1 rounded border border-[#C8C6C4] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#323130] hover:bg-[#F3F2F1]"
+                >
+                  <Columns2 className="h-3 w-3" />
+                  <span>Exit Doc Split</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="relative flex min-w-0 flex-1 overflow-hidden">
@@ -470,6 +487,7 @@ export function SplitWorkspace() {
                   <Viewport
                     documentId={documentSplitTarget.id}
                     pageIdOverride={activePageId ?? undefined}
+                    zoomOverride={documentSplitZooms[side]}
                     isFocusedPane={isFocused}
                     paneKey={`doc-${side}`}
                     onFocusPane={() => focusPane(side)}
@@ -494,6 +512,7 @@ export function SplitWorkspace() {
                   workbookId={documentSplitTarget.id}
                   sheetIdOverride={activeSheetId ?? undefined}
                   disabledSheetId={otherSheetId ?? undefined}
+                  zoomOverride={documentSplitZooms[side]}
                   isFocusedPane={isFocused}
                   onSelectSheetOverride={(sheetId) => setDocumentSplitSheet(side, sheetId)}
                   onFocusPane={() => focusPane(side)}

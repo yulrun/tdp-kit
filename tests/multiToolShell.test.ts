@@ -733,4 +733,98 @@ describe('flexible standard split & document split screen', () => {
     useSheetStore.getState().deleteWorksheet(s2);
     expect(useWorkspaceStore.getState().layoutMode).toBe('standard');
   });
+
+  it('maintains independent zoom per pane in Visio Document Split Screen', () => {
+    const ws = useWorkspaceStore.getState();
+    ws.createNewVisioDocument('blank');
+    useEditorStore.getState().addPage({ name: 'Page-2' });
+    useEditorStore.getState().addPage({ name: 'Page-3' });
+    const [p1, p2, p3] = useEditorStore.getState().doc.pages.map((p) => p.id);
+    useEditorStore.getState().setActivePage(p1);
+    useEditorStore.getState().setZoom(0.8);
+
+    expect(ws.enterDocumentSplit()).toBe(true);
+    expect(useWorkspaceStore.getState().documentSplitZooms).toEqual({ left: 0.8, right: 0.8 });
+
+    // Left pane is focused; zooming via editor store updates only left pane
+    useEditorStore.getState().setZoom(1.5);
+    expect(useWorkspaceStore.getState().documentSplitZooms).toEqual({ left: 1.5, right: 0.8 });
+
+    // Focusing right pane restores right pane zoom without touching left pane
+    ws.focusPane('right');
+    expect(useEditorStore.getState().zoom).toBe(0.8);
+    expect(useWorkspaceStore.getState().documentSplitZooms).toEqual({ left: 1.5, right: 0.8 });
+
+    // Zooming while right pane is focused updates only right pane
+    useEditorStore.getState().setZoom(0.5);
+    expect(useWorkspaceStore.getState().documentSplitZooms).toEqual({ left: 1.5, right: 0.5 });
+
+    // Focusing left pane restores left pane zoom
+    ws.focusPane('left');
+    expect(useEditorStore.getState().zoom).toBe(1.5);
+
+    // Switching page in right pane focuses right pane and restores its zoom
+    expect(ws.setDocumentSplitPage('right', p3)).toBe(true);
+    expect(useWorkspaceStore.getState().focusedPane).toBe('right');
+    expect(useEditorStore.getState().zoom).toBe(0.5);
+    expect(useWorkspaceStore.getState().documentSplitPages).toEqual({ left: p1, right: p3 });
+
+    // setDocumentSplitZoom clamps and only syncs the store when that pane is focused
+    ws.setDocumentSplitZoom('left', 99);
+    expect(useWorkspaceStore.getState().documentSplitZooms.left).toBe(4);
+    expect(useEditorStore.getState().zoom).toBe(0.5);
+
+    ws.setDocumentSplitZoom('right', 0.01);
+    expect(useWorkspaceStore.getState().documentSplitZooms.right).toBe(0.1);
+    expect(useEditorStore.getState().zoom).toBe(0.1);
+
+    // Exiting preserves focused pane's zoom in editor store and resets doc split zooms
+    ws.exitSplitMode();
+    expect(useEditorStore.getState().zoom).toBe(0.1);
+    expect(useWorkspaceStore.getState().documentSplitZooms).toEqual({ left: 1, right: 1 });
+    expect(p2).toBeDefined();
+  });
+
+  it('maintains independent zoom per pane in Sheets Document Split Screen', () => {
+    const ws = useWorkspaceStore.getState();
+    const wbId = ws.createNewSpreadsheet('ZoomSplit.xlsx');
+    const s1 = useSheetStore.getState().openWorkbooks.find((w) => w.id === wbId)!.workbook
+      .sheets[0].id;
+    useSheetStore.getState().addWorksheet('Sheet2');
+    const s3 = useSheetStore.getState().addWorksheet('Sheet3');
+    useSheetStore.getState().setActiveSheet(s1);
+    useSheetStore.getState().setZoom(1.25);
+
+    expect(ws.enterDocumentSplit()).toBe(true);
+    expect(useWorkspaceStore.getState().documentSplitZooms).toEqual({ left: 1.25, right: 1.25 });
+
+    // Left pane focused: sheet store zoom updates left only
+    useSheetStore.getState().setZoom(1.75);
+    expect(useWorkspaceStore.getState().documentSplitZooms).toEqual({ left: 1.75, right: 1.25 });
+
+    // Focus right pane: restores right zoom
+    ws.focusPane('right');
+    expect(useSheetStore.getState().zoom).toBe(1.25);
+
+    useSheetStore.getState().setZoom(0.75);
+    expect(useWorkspaceStore.getState().documentSplitZooms).toEqual({ left: 1.75, right: 0.75 });
+
+    // Focus left pane: restores left zoom
+    ws.focusPane('left');
+    expect(useSheetStore.getState().zoom).toBe(1.75);
+
+    // setDocumentSplitSheet focuses target pane and restores its zoom
+    expect(ws.setDocumentSplitSheet('right', s3)).toBe(true);
+    expect(useWorkspaceStore.getState().focusedPane).toBe('right');
+    expect(useSheetStore.getState().zoom).toBe(0.75);
+
+    // setDocumentSplitZoom clamps sheet zoom to 0.25..4 and syncs only when focused
+    ws.setDocumentSplitZoom('left', 0.05);
+    expect(useWorkspaceStore.getState().documentSplitZooms.left).toBe(0.25);
+    expect(useSheetStore.getState().zoom).toBe(0.75);
+
+    ws.setDocumentSplitZoom('right', 10);
+    expect(useWorkspaceStore.getState().documentSplitZooms.right).toBe(4);
+    expect(useSheetStore.getState().zoom).toBe(4);
+  });
 });

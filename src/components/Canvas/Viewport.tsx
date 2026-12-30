@@ -521,6 +521,7 @@ function collectSubtreeIds(shape: VShape, out: Set<number>): void {
 export interface ViewportProps {
   documentId?: string;
   pageIdOverride?: number;
+  zoomOverride?: number;
   isFocusedPane?: boolean;
   paneKey?: string;
   onFocusPane?: () => void;
@@ -531,6 +532,7 @@ const EMPTY_SELECTED_IDS: number[] = [];
 export function Viewport({
   documentId,
   pageIdOverride,
+  zoomOverride,
   isFocusedPane = true,
   paneKey = 'main',
   onFocusPane,
@@ -566,7 +568,7 @@ export function Viewport({
   const activePageId =
     pageIdOverride ??
     (isActiveDoc ? storeActivePageId : (session?.activePageId ?? storeActivePageId));
-  const zoom = isActiveDoc ? storeZoom : (session?.zoom ?? storeZoom);
+  const zoom = zoomOverride ?? (isActiveDoc ? storeZoom : (session?.zoom ?? storeZoom));
   const guidesByPage = isActiveDoc ? storeGuidesByPage : (session?.guidesByPage ?? {});
   const isInteractiveTarget = isFocusedPane && isActiveDoc && activePageId === storeActivePageId;
   const selectedShapeIds = isInteractiveTarget ? storeSelectedShapeIds : EMPTY_SELECTED_IDS;
@@ -812,8 +814,12 @@ export function Viewport({
   }, [syncRulers]);
 
   // Apply programmatic scroll requests from Pan & Zoom pane / Fit Page
+  const lastAppliedScrollNonceRef = useRef<number | null>(scrollRequest?.nonce ?? null);
   useEffect(() => {
-    if (!isFocusedPane || !scrollRequest) return;
+    if (!scrollRequest) return;
+    if (scrollRequest.nonce === lastAppliedScrollNonceRef.current) return;
+    lastAppliedScrollNonceRef.current = scrollRequest.nonce;
+    if (!isFocusedPane) return;
     const scrollEl = scrollRef.current;
     if (!scrollEl) return;
     scrollEl.scrollLeft = scrollRequest.left;
@@ -860,7 +866,7 @@ export function Viewport({
         onFocusPane?.();
       }
       const pt = clientToVisio(e.clientX, e.clientY);
-      const curZoom = useEditorStore.getState().zoom;
+      const curZoom = zoomOverride ?? useEditorStore.getState().zoom;
       const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
       const nextZoom = Math.min(4, Math.max(0.1, Number((curZoom * factor).toFixed(3))));
       if (nextZoom !== curZoom) {
@@ -875,7 +881,7 @@ export function Viewport({
     };
     scrollEl.addEventListener('wheel', onWheel, { passive: false });
     return () => scrollEl.removeEventListener('wheel', onWheel);
-  }, [clientToVisio, isFocusedPane, onFocusPane, setZoom]);
+  }, [clientToVisio, isFocusedPane, onFocusPane, setZoom, zoomOverride]);
 
   // Space-pan & Delete/Backspace keyboard handling
   useEffect(() => {

@@ -55,6 +55,7 @@ export interface WorkspaceStoreState {
   documentSplitTarget: WorkspaceTabRef | null;
   documentSplitPages: Record<SplitPaneSide, number | null>;
   documentSplitSheets: Record<SplitPaneSide, string | null>;
+  documentSplitZooms: Record<SplitPaneSide, number>;
   showSheetInspectorPane: boolean;
   savedStandardPanels: SavedStandardPanelState | null;
 
@@ -71,6 +72,7 @@ export interface WorkspaceStoreState {
   moveTabToPane: (tab: WorkspaceTabRef, toPane: SplitPaneSide, targetIndex?: number) => void;
   setDocumentSplitPage: (side: SplitPaneSide, pageId: number) => boolean;
   setDocumentSplitSheet: (side: SplitPaneSide, sheetId: string) => boolean;
+  setDocumentSplitZoom: (side: SplitPaneSide, zoom: number) => void;
   setRememberSplitTabLayout: (enabled: boolean) => void;
   resetWorkspaceSettings: () => void;
   toggleSheetInspectorPane: () => void;
@@ -135,6 +137,16 @@ function clampSplitRatio(ratio: number): number {
 function clampDocumentSplitRatio(ratio: number): number {
   if (!Number.isFinite(ratio)) return DEFAULT_DOCUMENT_SPLIT_RATIO;
   return Math.min(MAX_DOCUMENT_SPLIT_RATIO, Math.max(MIN_DOCUMENT_SPLIT_RATIO, ratio));
+}
+
+function clampVisioZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.min(4, Math.max(0.1, zoom));
+}
+
+function clampSheetZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.min(4, Math.max(0.25, zoom));
 }
 
 function getOtherSide(side: SplitPaneSide): SplitPaneSide {
@@ -325,6 +337,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       documentSplitTarget: null,
       documentSplitPages: { left: null, right: null },
       documentSplitSheets: { left: null, right: null },
+      documentSplitZooms: { left: 1, right: 1 },
       ...(saved ? { showSheetInspectorPane: saved.showSheetInspectorPane } : {}),
       savedStandardPanels: null,
       ...(overrideActive ?? {}),
@@ -409,6 +422,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         documentSplitTarget: { kind: 'sheet', id: activeWb.id },
         documentSplitSheets: { left: leftSheetId, right: rightSheet.id },
         documentSplitPages: { left: null, right: null },
+        documentSplitZooms: { left: sheets.zoom, right: sheets.zoom },
         showSheetInspectorPane: false,
         savedStandardPanels,
       });
@@ -439,6 +453,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       documentSplitTarget: { kind: 'visio', id: editor.activeDocumentId },
       documentSplitPages: { left: resolvedLeft, right: rightPage.id },
       documentSplitSheets: { left: null, right: null },
+      documentSplitZooms: { left: editor.zoom, right: editor.zoom },
       showSheetInspectorPane: false,
       savedStandardPanels,
     });
@@ -464,6 +479,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
     documentSplitTarget: null,
     documentSplitPages: { left: null, right: null },
     documentSplitSheets: { left: null, right: null },
+    documentSplitZooms: { left: 1, right: 1 },
     showSheetInspectorPane: false,
     savedStandardPanels: null,
 
@@ -530,28 +546,32 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (ws.layoutMode === 'split' && ws.splitKind === 'document' && ws.documentSplitTarget) {
         if (ws.documentSplitTarget.kind === 'visio') {
           const pageId = ws.documentSplitPages[target];
-          if (pageId !== null) {
-            runWithSyncGuard(() => {
-              const editor = useEditorStore.getState();
-              if (editor.activePageId !== pageId) {
-                editor.setActivePage(pageId);
-              }
-            });
-          }
+          const targetZoom = ws.documentSplitZooms[target];
+          runWithSyncGuard(() => {
+            const editor = useEditorStore.getState();
+            if (pageId !== null && editor.activePageId !== pageId) {
+              editor.setActivePage(pageId);
+            }
+            if (editor.zoom !== targetZoom) {
+              editor.setZoom(targetZoom);
+            }
+          });
           set({ focusedPane: target, activePane: 'visio', activeMode: 'visio' });
         } else {
           const sheetId = ws.documentSplitSheets[target];
-          if (sheetId !== null) {
-            runWithSyncGuard(() => {
-              const sheets = useSheetStore.getState();
-              const activeWb = sheets.openWorkbooks.find(
-                (w) => w.id === sheets.activeWorkbookId,
-              );
-              if (activeWb && activeWb.activeSheetId !== sheetId) {
-                sheets.setActiveSheet(sheetId);
-              }
-            });
-          }
+          const targetZoom = ws.documentSplitZooms[target];
+          runWithSyncGuard(() => {
+            const sheets = useSheetStore.getState();
+            const activeWb = sheets.openWorkbooks.find(
+              (w) => w.id === sheets.activeWorkbookId,
+            );
+            if (sheetId !== null && activeWb && activeWb.activeSheetId !== sheetId) {
+              sheets.setActiveSheet(sheetId);
+            }
+            if (sheets.zoom !== targetZoom) {
+              sheets.setZoom(targetZoom);
+            }
+          });
           set({ focusedPane: target, activePane: 'sheet', activeMode: 'sheet' });
         }
         return;
@@ -671,9 +691,13 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (!editor.doc.pages.some((p) => p.id === pageId)) {
         return false;
       }
+      const targetZoom = ws.documentSplitZooms[side];
       runWithSyncGuard(() => {
         if (editor.activePageId !== pageId) {
           editor.setActivePage(pageId);
+        }
+        if (editor.zoom !== targetZoom) {
+          editor.setZoom(targetZoom);
         }
       });
       set({
@@ -703,9 +727,13 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       if (!activeWb || !activeWb.workbook.sheets.some((s) => s.id === sheetId)) {
         return false;
       }
+      const targetZoom = ws.documentSplitZooms[side];
       runWithSyncGuard(() => {
         if (activeWb.activeSheetId !== sheetId) {
           sheets.setActiveSheet(sheetId);
+        }
+        if (sheets.zoom !== targetZoom) {
+          sheets.setZoom(targetZoom);
         }
       });
       set({
@@ -715,6 +743,29 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         activePane: 'sheet',
       });
       return true;
+    },
+
+    setDocumentSplitZoom: (side, zoom) => {
+      const ws = get();
+      if (ws.layoutMode !== 'split' || ws.splitKind !== 'document' || !ws.documentSplitTarget) {
+        return;
+      }
+      const isVisioTarget = ws.documentSplitTarget.kind === 'visio';
+      const clamped = isVisioTarget ? clampVisioZoom(zoom) : clampSheetZoom(zoom);
+      set({
+        documentSplitZooms: { ...ws.documentSplitZooms, [side]: clamped },
+      });
+      if (ws.focusedPane === side) {
+        runWithSyncGuard(() => {
+          if (isVisioTarget) {
+            if (useEditorStore.getState().zoom !== clamped) {
+              useEditorStore.getState().setZoom(clamped);
+            }
+          } else if (useSheetStore.getState().zoom !== clamped) {
+            useSheetStore.getState().setZoom(clamped);
+          }
+        });
+      }
     },
 
     setRememberSplitTabLayout: (enabled) => {
@@ -974,6 +1025,7 @@ useEditorStore.subscribe((state, prev) => {
   // Check Document Split View invariants for Visio
   let exitSplitDueToSync = false;
   let nextDocSplitPages = ws.documentSplitPages;
+  let nextDocSplitZooms = ws.documentSplitZooms;
   if (
     !isSyncingWorkspace &&
     ws.layoutMode === 'split' &&
@@ -1009,6 +1061,16 @@ useEditorStore.subscribe((state, prev) => {
       if (leftP !== ws.documentSplitPages.left || rightP !== ws.documentSplitPages.right) {
         nextDocSplitPages = { left: leftP, right: rightP };
       }
+      if (nextFocusedPane !== ws.focusedPane) {
+        const targetZoom = ws.documentSplitZooms[nextFocusedPane];
+        if (useEditorStore.getState().zoom !== targetZoom) {
+          runWithSyncGuard(() => {
+            useEditorStore.getState().setZoom(targetZoom);
+          });
+        }
+      } else if (state.zoom !== prev.zoom) {
+        nextDocSplitZooms = { ...ws.documentSplitZooms, [nextFocusedPane]: state.zoom };
+      }
     }
   }
 
@@ -1043,7 +1105,9 @@ useEditorStore.subscribe((state, prev) => {
     nextActiveMode !== ws.activeMode ||
     nextActivePane !== ws.activePane ||
     nextFocusedPane !== ws.focusedPane;
-  const docSplitChanged = nextDocSplitPages !== ws.documentSplitPages;
+  const docSplitChanged =
+    nextDocSplitPages !== ws.documentSplitPages ||
+    nextDocSplitZooms !== ws.documentSplitZooms;
 
   if (orderChanged || panesChanged || modeChanged || docSplitChanged) {
     useWorkspaceStore.setState({
@@ -1057,7 +1121,12 @@ useEditorStore.subscribe((state, prev) => {
       ...(modeChanged
         ? { activeMode: nextActiveMode, activePane: nextActivePane, focusedPane: nextFocusedPane }
         : {}),
-      ...(docSplitChanged ? { documentSplitPages: nextDocSplitPages } : {}),
+      ...(nextDocSplitPages !== ws.documentSplitPages
+        ? { documentSplitPages: nextDocSplitPages }
+        : {}),
+      ...(nextDocSplitZooms !== ws.documentSplitZooms
+        ? { documentSplitZooms: nextDocSplitZooms }
+        : {}),
     });
   }
 
@@ -1171,6 +1240,7 @@ useSheetStore.subscribe((state, prev) => {
   // Check Document Split View invariants for Spreadsheets
   let exitSplitDueToSync = false;
   let nextDocSplitSheets = ws.documentSplitSheets;
+  let nextDocSplitZooms = ws.documentSplitZooms;
   if (
     !isSyncingWorkspace &&
     ws.layoutMode === 'split' &&
@@ -1211,6 +1281,16 @@ useSheetStore.subscribe((state, prev) => {
       if (leftS !== ws.documentSplitSheets.left || rightS !== ws.documentSplitSheets.right) {
         nextDocSplitSheets = { left: leftS, right: rightS };
       }
+      if (nextFocusedPane !== ws.focusedPane) {
+        const targetZoom = ws.documentSplitZooms[nextFocusedPane];
+        if (useSheetStore.getState().zoom !== targetZoom) {
+          runWithSyncGuard(() => {
+            useSheetStore.getState().setZoom(targetZoom);
+          });
+        }
+      } else if (state.zoom !== prev.zoom) {
+        nextDocSplitZooms = { ...ws.documentSplitZooms, [nextFocusedPane]: state.zoom };
+      }
     }
   }
 
@@ -1245,7 +1325,9 @@ useSheetStore.subscribe((state, prev) => {
     nextActiveMode !== ws.activeMode ||
     nextActivePane !== ws.activePane ||
     nextFocusedPane !== ws.focusedPane;
-  const docSplitChanged = nextDocSplitSheets !== ws.documentSplitSheets;
+  const docSplitChanged =
+    nextDocSplitSheets !== ws.documentSplitSheets ||
+    nextDocSplitZooms !== ws.documentSplitZooms;
 
   if (orderChanged || panesChanged || modeChanged || docSplitChanged) {
     useWorkspaceStore.setState({
@@ -1259,7 +1341,12 @@ useSheetStore.subscribe((state, prev) => {
       ...(modeChanged
         ? { activeMode: nextActiveMode, activePane: nextActivePane, focusedPane: nextFocusedPane }
         : {}),
-      ...(docSplitChanged ? { documentSplitSheets: nextDocSplitSheets } : {}),
+      ...(nextDocSplitSheets !== ws.documentSplitSheets
+        ? { documentSplitSheets: nextDocSplitSheets }
+        : {}),
+      ...(nextDocSplitZooms !== ws.documentSplitZooms
+        ? { documentSplitZooms: nextDocSplitZooms }
+        : {}),
     });
   }
 

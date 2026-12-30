@@ -45,6 +45,11 @@ export function StatusBar() {
   const toggleViewOption = useEditorStore((s) => s.toggleViewOption);
 
   const activeMode = useWorkspaceStore((s) => s.activeMode);
+  const layoutMode = useWorkspaceStore((s) => s.layoutMode);
+  const splitKind = useWorkspaceStore((s) => s.splitKind);
+  const focusedPane = useWorkspaceStore((s) => s.focusedPane);
+  const isDocSplit = layoutMode === 'split' && splitKind === 'document';
+  const focusedPaneLabel = focusedPane === 'left' ? 'Pane A' : 'Pane B';
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
   const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
@@ -188,6 +193,14 @@ export function StatusBar() {
             </div>
           )}
           <div className="flex items-center gap-1.5">
+            {isDocSplit && (
+              <span
+                data-testid="statusbar-zoom-pane-badge"
+                className="rounded bg-[#E7F2EB] px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[#185A36]"
+              >
+                {focusedPaneLabel}
+              </span>
+            )}
             <input
               type="range"
               min={0.25}
@@ -365,6 +378,14 @@ export function StatusBar() {
             !hasOpenDocument ? 'pointer-events-none opacity-45' : ''
           }`}
         >
+          {isDocSplit && (
+            <span
+              data-testid="statusbar-zoom-pane-badge"
+              className="rounded bg-[#E1ECFA] px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[#1E447E]"
+            >
+              {focusedPaneLabel}
+            </span>
+          )}
           <input
             type="range"
             min={0.1}

@@ -58,6 +58,7 @@ export interface SheetWorkspaceProps {
   workbookId?: string;
   sheetIdOverride?: string;
   disabledSheetId?: string;
+  zoomOverride?: number;
   isFocusedPane?: boolean;
   onSelectSheetOverride?: (sheetId: string) => void;
   onFocusPane?: () => void;
@@ -67,6 +68,7 @@ export function SheetWorkspace({
   workbookId,
   sheetIdOverride,
   disabledSheetId,
+  zoomOverride,
   isFocusedPane = true,
   onSelectSheetOverride,
   onFocusPane,
@@ -181,7 +183,7 @@ export function SheetWorkspace({
   const selection: SRangeRef = isUsingStoreActive
     ? storeSelection
     : (savedSheetSel?.selection ?? { startRow: 0, startCol: 0, endRow: 0, endCol: 0 });
-  const zoom = isUsingStoreActive ? storeZoom : (session?.zoom ?? 1);
+  const zoom = zoomOverride ?? (isUsingStoreActive ? storeZoom : (session?.zoom ?? 1));
 
   const currentCell = activeSheet?.cells[cellKey(activeCell.row, activeCell.col)];
   const rawCellValue = formatCellInput(currentCell);
