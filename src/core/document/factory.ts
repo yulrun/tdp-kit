@@ -585,7 +585,7 @@ export function createStyleSheet(
  * - 0: `No Style`
  * - 1: `Text Only`
  * - 2: `None`
- * - 3: `Normal` (Visio Blue accent theme default)
+ * - 3: `Normal` (Default colour scheme: black outline/text, white fill)
  * - 10: `Guide`
  */
 export function createDefaultStyleSheets(): Record<number, VStyleSheet> {
@@ -649,10 +649,10 @@ export function createDefaultStyleSheets(): Record<number, VStyleSheet> {
       sheet: {
         cells: {
           LineWeight: createCell('LineWeight', 0.75 * PT_TO_IN, { unit: 'PT', formula: '0.75 pt' }),
-          LineColor: createCell('LineColor', '#2B579A', { unit: 'COLOR' }),
+          LineColor: createCell('LineColor', '#000000', { unit: 'COLOR' }),
           LinePattern: createCell('LinePattern', 1, { unit: 'NUM' }),
           FillForegnd: createCell('FillForegnd', '#FFFFFF', { unit: 'COLOR' }),
-          FillBkgnd: createCell('FillBkgnd', '#E8EEF5', { unit: 'COLOR' }),
+          FillBkgnd: createCell('FillBkgnd', '#FFFFFF', { unit: 'COLOR' }),
           FillPattern: createCell('FillPattern', 1, { unit: 'NUM' }),
         },
         sections: {
@@ -873,7 +873,7 @@ export function createConnectorShape(options: CreateConnectorShapeOptions): VSha
     ObjType: createCell('ObjType', 2, { unit: 'NUM' }),
     FillPattern: createCell('FillPattern', 0, { unit: 'NUM' }),
     BeginArrow: createCell('BeginArrow', options.beginArrow ?? 0, { unit: 'NUM' }),
-    EndArrow: createCell('EndArrow', options.endArrow ?? 4, { unit: 'NUM' }),
+    EndArrow: createCell('EndArrow', options.endArrow ?? 0, { unit: 'NUM' }),
     ShapeRouteStyle: createCell('ShapeRouteStyle', options.routeStyle ?? 16, { unit: 'NUM' }),
   };
 

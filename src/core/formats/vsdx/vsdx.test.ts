@@ -258,7 +258,7 @@ describe('vsdx reader & writer round-trip', () => {
     expect(roundTripped.faceNames[0]).toBe('Calibri');
     expect(roundTripped.faceNames[5]).toBe('Cascadia Code');
     expect(roundTripped.styleSheets[3]?.name).toBe('Normal');
-    expect(roundTripped.styleSheets[3]?.sheet.cells.LineColor?.value).toBe('#2B579A');
+    expect(roundTripped.styleSheets[3]?.sheet.cells.LineColor?.value).toBe('#000000');
     expect(
       roundTripped.styleSheets[3]?.sheet.sections.Character?.rows[0]?.cells.Size?.formula,
     ).toBe('12 pt');

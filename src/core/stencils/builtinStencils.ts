@@ -317,9 +317,9 @@ function buildMaster(cfg: MasterConfig): VMaster {
     ),
     LineColor: createCell('LineColor', cfg.lineColor, { unit: 'COLOR' }),
     LinePattern: createCell('LinePattern', cfg.linePattern ?? 1, { unit: 'NUM' }),
-    LineWeight: createCell('LineWeight', (cfg.lineWeightPt ?? 1) * PT_TO_IN, {
+    LineWeight: createCell('LineWeight', (cfg.lineWeightPt ?? 0.75) * PT_TO_IN, {
       unit: 'PT',
-      formula: `${fmt(cfg.lineWeightPt ?? 1)} pt`,
+      formula: `${fmt(cfg.lineWeightPt ?? 0.75)} pt`,
     }),
     ...(cfg.extraCells ?? {}),
   };
@@ -330,7 +330,7 @@ function buildMaster(cfg: MasterConfig): VMaster {
     cells.EndX = createCell('EndX', cfg.width, { unit: 'IN', formula: `${fmt(cfg.width)} in` });
     cells.EndY = createCell('EndY', cfg.height, { unit: 'IN', formula: `${fmt(cfg.height)} in` });
     cells.BeginArrow = createCell('BeginArrow', cfg.beginArrow ?? 0, { unit: 'NUM' });
-    cells.EndArrow = createCell('EndArrow', cfg.endArrow ?? 4, { unit: 'NUM' });
+    cells.EndArrow = createCell('EndArrow', cfg.endArrow ?? 0, { unit: 'NUM' });
     cells.ShapeRouteStyle = createCell('ShapeRouteStyle', cfg.routeStyle ?? 16, { unit: 'NUM' });
     if (cfg.conLineRouteExt !== undefined) {
       cells.ConLineRouteExt = createCell('ConLineRouteExt', cfg.conLineRouteExt, { unit: 'NUM' });
@@ -376,19 +376,18 @@ function createConnectorsStencil(): VStencil {
       width: 1.5,
       height: 0.75,
       fill: 'none',
-      lineColor: BLUE_HEADER,
-      lineWeightPt: 1.25,
+      lineColor: '#000000',
+      lineWeightPt: 0.75,
       isConnector: true,
       beginArrow: 0,
-      endArrow: 4,
+      endArrow: 0,
       routeStyle: 16,
       sections: {
         'Geometry:0': openPolylineGeom([[0, 0], [0.5, 0], [0.5, 1], [1, 1]], 1.5, 0.75, 0),
       },
       props: CONNECTOR_PROPS,
       iconInner:
-        `<polyline points="6,36 24,36 24,14 38,14" fill="none" stroke="${BLUE_HEADER}" stroke-width="2.6" stroke-linejoin="round"/>` +
-        `<polygon points="43,14 35,9 35,19" fill="${BLUE_HEADER}"/>`,
+        `<polyline points="6,36 24,36 24,14 42,14" fill="none" stroke="#000000" stroke-width="2.2" stroke-linejoin="round"/>`,
     }),
     buildMaster({
       id: 3002,
@@ -398,8 +397,8 @@ function createConnectorsStencil(): VStencil {
       width: 1.5,
       height: 0,
       fill: 'none',
-      lineColor: CALLOUT_SLATE,
-      lineWeightPt: 1.25,
+      lineColor: '#000000',
+      lineWeightPt: 0.75,
       isConnector: true,
       beginArrow: 0,
       endArrow: 0,
@@ -410,9 +409,9 @@ function createConnectorsStencil(): VStencil {
       },
       props: CONNECTOR_PROPS,
       iconInner:
-        `<line x1="6" y1="36" x2="42" y2="12" stroke="${CALLOUT_SLATE}" stroke-width="2.8" stroke-linecap="round"/>` +
-        `<circle cx="6" cy="36" r="2.2" fill="#FFFFFF" stroke="${CALLOUT_SLATE}" stroke-width="1.6"/>` +
-        `<circle cx="42" cy="12" r="2.2" fill="#FFFFFF" stroke="${CALLOUT_SLATE}" stroke-width="1.6"/>`,
+        `<line x1="6" y1="36" x2="42" y2="12" stroke="#000000" stroke-width="2.2" stroke-linecap="round"/>` +
+        `<circle cx="6" cy="36" r="2.2" fill="#FFFFFF" stroke="#000000" stroke-width="1.6"/>` +
+        `<circle cx="42" cy="12" r="2.2" fill="#FFFFFF" stroke="#000000" stroke-width="1.6"/>`,
     }),
     buildMaster({
       id: 3003,
@@ -422,8 +421,8 @@ function createConnectorsStencil(): VStencil {
       width: 1.5,
       height: 0,
       fill: 'none',
-      lineColor: BLUE_HEADER,
-      lineWeightPt: 1.25,
+      lineColor: '#000000',
+      lineWeightPt: 0.75,
       isConnector: true,
       beginArrow: 0,
       endArrow: 4,
@@ -434,8 +433,8 @@ function createConnectorsStencil(): VStencil {
       },
       props: CONNECTOR_PROPS,
       iconInner:
-        `<line x1="6" y1="24" x2="36" y2="24" stroke="${BLUE_HEADER}" stroke-width="2.8" stroke-linecap="round"/>` +
-        `<polygon points="43,24 34,18 34,30" fill="${BLUE_HEADER}"/>`,
+        `<line x1="6" y1="24" x2="36" y2="24" stroke="#000000" stroke-width="2.2" stroke-linecap="round"/>` +
+        `<polygon points="43,24 34,18 34,30" fill="#000000"/>`,
     }),
     buildMaster({
       id: 3004,
@@ -445,8 +444,8 @@ function createConnectorsStencil(): VStencil {
       width: 1.5,
       height: 0,
       fill: 'none',
-      lineColor: BLUE_HEADER,
-      lineWeightPt: 1.25,
+      lineColor: '#000000',
+      lineWeightPt: 0.75,
       isConnector: true,
       beginArrow: 4,
       endArrow: 4,
@@ -457,9 +456,9 @@ function createConnectorsStencil(): VStencil {
       },
       props: CONNECTOR_PROPS,
       iconInner:
-        `<line x1="12" y1="24" x2="36" y2="24" stroke="${BLUE_HEADER}" stroke-width="2.8"/>` +
-        `<polygon points="5,24 14,18 14,30" fill="${BLUE_HEADER}"/>` +
-        `<polygon points="43,24 34,18 34,30" fill="${BLUE_HEADER}"/>`,
+        `<line x1="12" y1="24" x2="36" y2="24" stroke="#000000" stroke-width="2.2"/>` +
+        `<polygon points="5,24 14,18 14,30" fill="#000000"/>` +
+        `<polygon points="43,24 34,18 34,30" fill="#000000"/>`,
     }),
     buildMaster({
       id: 3005,
@@ -468,11 +467,11 @@ function createConnectorsStencil(): VStencil {
       width: 1.5,
       height: 0.75,
       fill: 'none',
-      lineColor: BLUE_HEADER,
-      lineWeightPt: 1.25,
+      lineColor: '#000000',
+      lineWeightPt: 0.75,
       isConnector: true,
       beginArrow: 0,
-      endArrow: 4,
+      endArrow: 0,
       routeStyle: 2,
       sections: {
         'Geometry:0': makeGeomSection(
@@ -485,22 +484,21 @@ function createConnectorsStencil(): VStencil {
       },
       props: CONNECTOR_PROPS,
       iconInner:
-        `<path d="M6,36 C24,36 22,14 37,14" fill="none" stroke="${BLUE_HEADER}" stroke-width="2.6" stroke-linecap="round"/>` +
-        `<polygon points="43,14 35,9 35,19" fill="${BLUE_HEADER}"/>`,
+        `<path d="M6,36 C24,36 22,14 42,14" fill="none" stroke="#000000" stroke-width="2.2" stroke-linecap="round"/>`,
     }),
     buildMaster({
       id: 3006,
       name: 'Dashed Connector',
-      prompt: 'Straight dashed connector with an arrowhead.',
+      prompt: 'Straight dashed connector.',
       width: 1.5,
       height: 0,
       fill: 'none',
-      lineColor: CALLOUT_SLATE,
-      lineWeightPt: 1.25,
+      lineColor: '#000000',
+      lineWeightPt: 0.75,
       linePattern: 2,
       isConnector: true,
       beginArrow: 0,
-      endArrow: 4,
+      endArrow: 0,
       routeStyle: 1,
       conLineRouteExt: 0,
       sections: {
@@ -508,8 +506,7 @@ function createConnectorsStencil(): VStencil {
       },
       props: CONNECTOR_PROPS,
       iconInner:
-        `<line x1="6" y1="24" x2="35" y2="24" stroke="${CALLOUT_SLATE}" stroke-width="2.6" stroke-dasharray="5,4" stroke-linecap="round"/>` +
-        `<polygon points="43,24 34,18 34,30" fill="${CALLOUT_SLATE}"/>`,
+        `<line x1="6" y1="24" x2="42" y2="24" stroke="#000000" stroke-width="2.2" stroke-dasharray="5,4" stroke-linecap="round"/>`,
     }),
   ];
 

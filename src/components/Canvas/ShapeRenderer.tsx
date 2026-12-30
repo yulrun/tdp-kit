@@ -2671,9 +2671,9 @@ function ShapeRendererImpl({
       const lineWeightIn = getResolvedNumber(doc, shape, 'LineWeight', 0.75 / 72);
       const strokeWidthPx = Math.max(0.75, lineWeightIn * SCREEN_DPI * zoom);
       const baseLineColor = resolveVisioColor(
-        getResolvedString(doc, shape, 'LineColor', '#2B579A'),
+        getResolvedString(doc, shape, 'LineColor', '#000000'),
         doc.colors,
-        '#2B579A',
+        '#000000',
       );
       const strokeColor = layerState.colorOverride ?? baseLineColor;
       const strokeOpacity =
@@ -2831,9 +2831,9 @@ function ShapeRendererImpl({
     const lineWeightIn = getResolvedNumber(doc, shape, 'LineWeight', 0.75 / 72);
     const strokeWidthPx = Math.max(0.5, lineWeightIn * SCREEN_DPI * zoom);
     const baseLineColor = resolveVisioColor(
-      getResolvedString(doc, shape, 'LineColor', '#2B579A'),
+      getResolvedString(doc, shape, 'LineColor', '#000000'),
       doc.colors,
-      '#2B579A',
+      '#000000',
     );
     const strokeColor = linePattern === 0 ? 'none' : (layerState.colorOverride ?? baseLineColor);
     const strokeOpacity =

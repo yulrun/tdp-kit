@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import type { SBorderLineStyle, SBorderWeight } from '@/types/sheets';
 import type { BorderPreset } from '@/core/sheets/styleUtils';
+import { ColorPalettePicker } from '@/components/Shell/ColorPalettePicker';
 
 export const BORDER_COLOR_SWATCHES: readonly string[] = [
   '#000000',
@@ -307,40 +308,16 @@ export function BorderPickerPanel({
 
       {/* 4. Border Color */}
       <div className="border-t border-[#EDEBE9] pt-1.5">
-        <div className="mb-1 flex items-center justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
-            Color
-          </span>
-          <label className="flex cursor-pointer items-center gap-1 text-[10px] text-[#605E5C]">
-            <input
-              type="color"
-              value={color}
-              onChange={(e) => onChangeColor(e.target.value.toUpperCase())}
-              title="Custom border color"
-              className="h-4 w-5 cursor-pointer rounded border border-[#C8C6C4] bg-white p-0"
-            />
-            <span className="font-mono text-[9.5px]">{color.toUpperCase()}</span>
-          </label>
+        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
+          Border Color
         </div>
-        <div className="grid grid-cols-9 gap-1">
-          {BORDER_COLOR_SWATCHES.map((hex) => {
-            const active = color.toUpperCase() === hex.toUpperCase();
-            return (
-              <button
-                key={hex}
-                type="button"
-                title={hex}
-                onClick={() => onChangeColor(hex)}
-                className={`h-4 w-full rounded-[2px] border transition-transform hover:scale-110 ${
-                  active
-                    ? 'border-[#217346] ring-2 ring-[#217346] ring-offset-1'
-                    : 'border-[#C8C6C4]'
-                }`}
-                style={{ backgroundColor: hex }}
-              />
-            );
-          })}
-        </div>
+        <ColorPalettePicker
+          activeHex={color}
+          customValue={color}
+          accentColor="#217346"
+          onSelect={onChangeColor}
+          onCustomColorChange={onChangeColor}
+        />
       </div>
     </div>
   );

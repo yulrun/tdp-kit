@@ -320,7 +320,7 @@ describe('StyleSheet, Shape, Connector, Master, Page, and Document factories', (
     expect(defaults[2].name).toBe('None');
     expect(defaults[3].name).toBe('Normal');
     expect(defaults[10].name).toBe('Guide');
-    expect(defaults[3].sheet.cells.LineColor.value).toBe('#2B579A');
+    expect(defaults[3].sheet.cells.LineColor.value).toBe('#000000');
     expect(defaults[1].sheet.cells.FillPattern.numericValue).toBe(0);
     expect(defaults[2].sheet.cells.LinePattern.numericValue).toBe(0);
     expect(defaults[2].sheet.cells.FillPattern.numericValue).toBe(0);

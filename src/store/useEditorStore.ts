@@ -938,8 +938,9 @@ function buildGluedConnector(
     endX: toX,
     endY: toY,
     lineColor: color,
-    lineWeightPt: 1,
-    endArrow: 4,
+    lineWeightPt: 0.75,
+    beginArrow: 0,
+    endArrow: 0,
     routeStyle,
     text,
   });
@@ -1191,7 +1192,7 @@ function createFlowchartDocument(): { doc: VDocument; selectedIds: number[] } {
     2,
     processShape,
     1,
-    THEME_PRESETS.visioBlue.connectorColor,
+    '#000000',
   );
   page.shapes.push(c1.connector);
   page.connects.push(...c1.connects);
@@ -1202,7 +1203,7 @@ function createFlowchartDocument(): { doc: VDocument; selectedIds: number[] } {
     2,
     decisionShape,
     1,
-    THEME_PRESETS.visioBlue.connectorColor,
+    '#000000',
   );
   page.shapes.push(c2.connector);
   page.connects.push(...c2.connects);
@@ -1245,7 +1246,7 @@ function createNetworkDocument(): { doc: VDocument; selectedIds: number[] } {
       fc,
       to,
       tc,
-      THEME_PRESETS.visioBlue.connectorColor,
+      '#000000',
     );
     page.shapes.push(built.connector);
     page.connects.push(...built.connects);

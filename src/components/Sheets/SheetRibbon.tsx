@@ -78,6 +78,7 @@ import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { SheetRibbonTabId } from '@/types/sheets';
 import { SHELL_THEME_CLASSES, resolveShellTheme } from '@/utils/shellTheme';
 import { BorderPickerPanel } from './BorderPickerPanel';
+import { ColorPalettePicker } from '@/components/Shell/ColorPalettePicker';
 import { ImportGoogleSheetDialog } from './ImportGoogleSheetDialog';
 import {
   SheetDefineNameDialog,
@@ -93,13 +94,6 @@ const SHEET_TABS: Array<{ id: SheetRibbonTabId; label: string }> = [
   { id: 'data', label: 'Data' },
   { id: 'review', label: 'Review' },
   { id: 'view', label: 'View' },
-];
-
-const QUICK_PALETTE = [
-  '#FFFFFF', '#F3F2F1', '#D9D9D9', '#8A8886', '#323130', '#000000',
-  '#FFC7CE', '#F8CBAD', '#FFEB9C', '#C6EFCE', '#BDD7EE', '#D9E1F2',
-  '#FF0000', '#ED7D31', '#FFC000', '#217346', '#2B579A', '#7030A0',
-  '#9C0006', '#C55A11', '#9C5700', '#006100', '#1F4E79', '#4A1D70',
 ];
 
 type RibbonPopoverId =
@@ -740,26 +734,23 @@ export function SheetRibbon() {
                     {openPopover === 'fillColor' && (
                       <PortaledPopover
                         anchorEl={anchorRefs.current.fillColor}
-                        width={172}
+                        width={208}
                         onClose={() => setOpenPopover(null)}
                       >
-                        <div className="px-2 pb-1 text-[10px] font-semibold text-[#605E5C]">
-                          Fill Color
-                        </div>
-                        <div className="grid grid-cols-6 gap-1 px-2 pb-1.5">
-                          {QUICK_PALETTE.map((hex) => (
-                            <button
-                              key={hex}
-                              type="button"
-                              title={hex}
-                              onClick={() => {
-                                setFillColor(hex);
-                                setOpenPopover(null);
-                              }}
-                              className="h-5 w-5 rounded-[2px] border border-[#C8C6C4] hover:scale-110"
-                              style={{ backgroundColor: hex }}
-                            />
-                          ))}
+                        <div className="px-2 pb-1.5">
+                          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
+                            Fill Color
+                          </div>
+                          <ColorPalettePicker
+                            activeHex={currentFillColor ?? ''}
+                            customValue={currentFillColor ?? '#FFFFFF'}
+                            accentColor="#217346"
+                            onSelect={(hex) => {
+                              setFillColor(hex);
+                              setOpenPopover(null);
+                            }}
+                            onCustomColorChange={(hex) => setFillColor(hex)}
+                          />
                         </div>
                         <button
                           type="button"
@@ -795,26 +786,23 @@ export function SheetRibbon() {
                     {openPopover === 'fontColor' && (
                       <PortaledPopover
                         anchorEl={anchorRefs.current.fontColor}
-                        width={172}
+                        width={208}
                         onClose={() => setOpenPopover(null)}
                       >
-                        <div className="px-2 pb-1 text-[10px] font-semibold text-[#605E5C]">
-                          Font Color
-                        </div>
-                        <div className="grid grid-cols-6 gap-1 px-2 pb-1.5">
-                          {QUICK_PALETTE.map((hex) => (
-                            <button
-                              key={hex}
-                              type="button"
-                              title={hex}
-                              onClick={() => {
-                                setFontColor(hex);
-                                setOpenPopover(null);
-                              }}
-                              className="h-5 w-5 rounded-[2px] border border-[#C8C6C4] hover:scale-110"
-                              style={{ backgroundColor: hex }}
-                            />
-                          ))}
+                        <div className="px-2 pb-1.5">
+                          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
+                            Font Color
+                          </div>
+                          <ColorPalettePicker
+                            activeHex={currentFontColor}
+                            customValue={currentFontColor}
+                            accentColor="#217346"
+                            onSelect={(hex) => {
+                              setFontColor(hex);
+                              setOpenPopover(null);
+                            }}
+                            onCustomColorChange={(hex) => setFontColor(hex)}
+                          />
                         </div>
                         <button
                           type="button"

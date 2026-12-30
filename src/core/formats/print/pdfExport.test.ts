@@ -430,14 +430,14 @@ describe('renderPageToSvgString', () => {
         pinY: 5,
         width: 2,
         height: 1,
-        lineStyle: 3, // Normal styleSheet (#2B579A)
+        lineStyle: 3, // Normal styleSheet (#000000)
         fillStyle: 3,
       }),
     );
     const doc = createDocument({ pages: [page] });
 
     const svg = renderPageToSvgString(doc, page);
-    expect(svg).toContain('stroke="#2B579A"');
+    expect(svg).toContain('stroke="#000000"');
     parseSvgXml(svg);
   });
 });

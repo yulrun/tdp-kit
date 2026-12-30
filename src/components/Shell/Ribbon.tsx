@@ -96,14 +96,13 @@ import {
   resolveShapeCell,
 } from '@/core/shapesheet/inheritance';
 import { getCharStyleSummaryAtRange } from '@/core/shapesheet/richText';
+import { ColorPalettePicker } from './ColorPalettePicker';
 import {
-  THEME_PRESETS,
   useEditorStore,
   type AlignMode,
   type BatchShapeCellPatch,
   type DistributeMode,
   type TextDirectionMode,
-  type ThemePresetId,
 } from '@/store/useEditorStore';
 import { useSheetStore } from '@/store/useSheetStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -142,24 +141,6 @@ const TABS: Array<{ id: RibbonTabId; label: string }> = [
   { id: 'review', label: 'Review' },
   { id: 'view', label: 'View' },
   { id: 'developer', label: 'Developer' },
-];
-
-const VISIO_SWATCHES: ReadonlyArray<{ hex: string; label: string }> = [
-  { hex: '#FFFFFF', label: 'White' },
-  { hex: '#F1F5F9', label: 'Slate 100' },
-  { hex: '#CBD5E1', label: 'Slate 300' },
-  { hex: '#64748B', label: 'Slate 500' },
-  { hex: '#0F172A', label: 'Ink Dark' },
-  { hex: '#E1ECFA', label: 'Visio Soft Blue' },
-  { hex: '#93C5FD', label: 'Sky Blue' },
-  { hex: '#2B579A', label: 'Visio Blue' },
-  { hex: '#1E447E', label: 'Deep Blue' },
-  { hex: '#CCFBF1', label: 'Soft Teal' },
-  { hex: '#0F766E', label: 'Office Teal' },
-  { hex: '#FEF3C7', label: 'Soft Amber' },
-  { hex: '#B45309', label: 'Warm Amber' },
-  { hex: '#FEE2E2', label: 'Soft Rose' },
-  { hex: '#B91C1C', label: 'Alert Red' },
 ];
 
 const QUICK_STYLES = SHAPE_STYLE_PRESETS;
@@ -446,8 +427,6 @@ export function Ribbon() {
   const stencils = useEditorStore((s) => s.stencils);
   const dropMaster = useEditorStore((s) => s.dropMaster);
 
-  const themeId = useEditorStore((s) => s.themeId);
-  const applyTheme = useEditorStore((s) => s.applyTheme);
   const applyQuickStyle = useEditorStore((s) => s.applyQuickStyle);
   const connectorStyle = useEditorStore((s) => s.connectorStyle);
   const setConnectorStyle = useEditorStore((s) => s.setConnectorStyle);
@@ -730,7 +709,7 @@ export function Ribbon() {
   const currentLineColor = resolveHexColor(
     resolvedLineColor?.cell.value,
     doc.colors,
-    '#2B579A',
+    '#000000',
   );
 
   const resolvedLineWeight = primaryShape
@@ -2380,47 +2359,6 @@ export function Ribbon() {
               />
             </RibbonGroup>
 
-            <RibbonGroup title="Themes">
-              <div className="flex items-center gap-1 pt-0.5">
-                {(Object.keys(THEME_PRESETS) as ThemePresetId[]).map((id) => {
-                  const palette = THEME_PRESETS[id];
-                  const active = themeId === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => applyTheme(id)}
-                      title={`Apply theme: ${palette.label}`}
-                      className={`flex flex-col items-center rounded border px-1.5 py-1 text-[10px] transition-colors ${
-                        active
-                          ? 'border-[#2B579A] bg-[#E1ECFA] font-semibold text-[#2B579A]'
-                          : 'border-[#D2D0CE] bg-white text-[#323130] hover:bg-[#EDEBE9]'
-                      }`}
-                    >
-                      <div className="flex gap-0.5">
-                        <span
-                          className="h-3 w-3 rounded-[2px]"
-                          style={{ backgroundColor: palette.primary }}
-                        />
-                        <span
-                          className="h-3 w-3 rounded-[2px]"
-                          style={{
-                            backgroundColor: palette.fillSoft,
-                            border: `1px solid ${palette.primary}`,
-                          }}
-                        />
-                        <span
-                          className="h-3 w-3 rounded-[2px]"
-                          style={{ backgroundColor: palette.accentStroke }}
-                        />
-                      </div>
-                      <span className="mt-1 whitespace-nowrap">{palette.label.split(' ')[0]}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </RibbonGroup>
-
             <RibbonGroup title="Quick Styles">
               <div className="flex flex-wrap items-center gap-0.5 pt-0.5">
                 {QUICK_STYLES.map((swatch) => (
@@ -2778,8 +2716,10 @@ export function Ribbon() {
               <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
                 Font Color
               </div>
-              <SwatchGrid
+              <ColorPalettePicker
                 activeHex={currentTextColor}
+                customValue={currentTextColor}
+                accentColor="#2B579A"
                 onSwatchMouseDown={(e) => {
                   if (editingTextShapeId !== null) e.preventDefault();
                 }}
@@ -2787,10 +2727,7 @@ export function Ribbon() {
                   setTextColor(hex);
                   closePopover();
                 }}
-              />
-              <CustomColorRow
-                value={currentTextColor}
-                onChange={(hex) => setTextColor(hex)}
+                onCustomColorChange={(hex) => setTextColor(hex)}
               />
             </div>
           )}
@@ -2838,16 +2775,15 @@ export function Ribbon() {
                   White Mask (Default for Lines)
                 </button>
               </div>
-              <SwatchGrid
+              <ColorPalettePicker
                 activeHex={currentTextBkgnd ?? ''}
+                customValue={currentTextBkgnd ?? '#FFFFFF'}
+                accentColor="#2B579A"
                 onSelect={(hex) => {
                   setSelectedTextBackground(hex);
                   closePopover();
                 }}
-              />
-              <CustomColorRow
-                value={currentTextBkgnd ?? '#FFFFFF'}
-                onChange={(hex) => setSelectedTextBackground(hex)}
+                onCustomColorChange={(hex) => setSelectedTextBackground(hex)}
               />
             </div>
           )}
@@ -2857,14 +2793,16 @@ export function Ribbon() {
               <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
                 Fill Color
               </div>
-              <SwatchGrid
+              <ColorPalettePicker
                 activeHex={currentFillPattern === 0 ? '' : currentFillColor}
+                customValue={currentFillColor}
+                accentColor="#2B579A"
                 onSelect={(hex) => {
                   setFillColor(hex);
                   closePopover();
                 }}
+                onCustomColorChange={(hex) => setFillColor(hex)}
               />
-              <CustomColorRow value={currentFillColor} onChange={(hex) => setFillColor(hex)} />
               <div className="mt-2 border-t border-[#E1DFDD] pt-1.5">
                 <button
                   type="button"
@@ -2914,14 +2852,16 @@ export function Ribbon() {
               <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#605E5C]">
                 Line Color
               </div>
-              <SwatchGrid
+              <ColorPalettePicker
                 activeHex={currentLinePattern === 0 ? '' : currentLineColor}
+                customValue={currentLineColor}
+                accentColor="#2B579A"
                 onSelect={(hex) => {
                   setLineColor(hex);
                   closePopover();
                 }}
+                onCustomColorChange={(hex) => setLineColor(hex)}
               />
-              <CustomColorRow value={currentLineColor} onChange={(hex) => setLineColor(hex)} />
               <div className="mt-1.5">
                 <button
                   type="button"
@@ -3488,38 +3428,6 @@ const FixedPopover = forwardRef<
     </div>
   );
 });
-
-function SwatchGrid({
-  activeHex,
-  onSelect,
-  onSwatchMouseDown,
-}: {
-  activeHex: string;
-  onSelect: (hex: string) => void;
-  onSwatchMouseDown?: (e: React.MouseEvent<HTMLButtonElement>) => void;
-}) {
-  const normalized = activeHex.toUpperCase();
-  return (
-    <div className="grid grid-cols-5 gap-1">
-      {VISIO_SWATCHES.map((swatch) => {
-        const selected = normalized === swatch.hex.toUpperCase();
-        return (
-          <button
-            key={swatch.hex}
-            type="button"
-            title={`${swatch.label} (${swatch.hex})`}
-            onMouseDown={onSwatchMouseDown}
-            onClick={() => onSelect(swatch.hex)}
-            className={`h-6 w-full rounded-[2px] border transition-transform hover:scale-105 ${
-              selected ? 'ring-2 ring-[#2B579A] ring-offset-1' : 'border-[#C8C6C4]'
-            }`}
-            style={{ backgroundColor: swatch.hex }}
-          />
-        );
-      })}
-    </div>
-  );
-}
 
 function CustomColorRow({
   value,
