@@ -518,14 +518,32 @@ function collectSubtreeIds(shape: VShape, out: Set<number>): void {
   }
 }
 
-export function Viewport() {
-  const doc = useEditorStore((s) => s.doc);
-  const activePageId = useEditorStore((s) => s.activePageId);
-  const selectedShapeIds = useEditorStore((s) => s.selectedShapeIds);
-  const selectedConnectionPoint = useEditorStore((s) => s.selectedConnectionPoint);
-  const editingTextShapeId = useEditorStore((s) => s.editingTextShapeId);
+export interface ViewportProps {
+  documentId?: string;
+  pageIdOverride?: number;
+  isFocusedPane?: boolean;
+  paneKey?: string;
+  onFocusPane?: () => void;
+}
+
+const EMPTY_SELECTED_IDS: number[] = [];
+
+export function Viewport({
+  documentId,
+  pageIdOverride,
+  isFocusedPane = true,
+  paneKey = 'main',
+  onFocusPane,
+}: ViewportProps = {}) {
+  const storeDoc = useEditorStore((s) => s.doc);
+  const storeActiveDocumentId = useEditorStore((s) => s.activeDocumentId);
+  const openDocuments = useEditorStore((s) => s.openDocuments);
+  const storeActivePageId = useEditorStore((s) => s.activePageId);
+  const storeSelectedShapeIds = useEditorStore((s) => s.selectedShapeIds);
+  const storeSelectedConnectionPoint = useEditorStore((s) => s.selectedConnectionPoint);
+  const storeEditingTextShapeId = useEditorStore((s) => s.editingTextShapeId);
   const activeTool = useEditorStore((s) => s.activeTool);
-  const zoom = useEditorStore((s) => s.zoom);
+  const storeZoom = useEditorStore((s) => s.zoom);
   const showRulers = useEditorStore((s) => s.showRulers);
   const showGrid = useEditorStore((s) => s.showGrid);
   const scaleGridWithDrawing = useEditorStore((s) => s.scaleGridWithDrawing);
@@ -535,10 +553,25 @@ export function Viewport() {
   const showConnectionPoints = useEditorStore((s) => s.showConnectionPoints);
   const snapOptions = useEditorStore((s) => s.snapOptions);
   const connectorStyle = useEditorStore((s) => s.connectorStyle);
-  const guidesByPage = useEditorStore((s) => s.guidesByPage);
+  const storeGuidesByPage = useEditorStore((s) => s.guidesByPage);
   const stencils = useEditorStore((s) => s.stencils);
   const clipboard = useEditorStore((s) => s.clipboard);
   const formatPainterStyle = useEditorStore((s) => s.formatPainterStyle);
+
+  const isActiveDoc = !documentId || documentId === storeActiveDocumentId;
+  const session = !isActiveDoc
+    ? openDocuments.find((d) => d.id === documentId)
+    : undefined;
+  const doc = isActiveDoc ? storeDoc : (session?.doc ?? storeDoc);
+  const activePageId =
+    pageIdOverride ??
+    (isActiveDoc ? storeActivePageId : (session?.activePageId ?? storeActivePageId));
+  const zoom = isActiveDoc ? storeZoom : (session?.zoom ?? storeZoom);
+  const guidesByPage = isActiveDoc ? storeGuidesByPage : (session?.guidesByPage ?? {});
+  const isInteractiveTarget = isFocusedPane && isActiveDoc && activePageId === storeActivePageId;
+  const selectedShapeIds = isInteractiveTarget ? storeSelectedShapeIds : EMPTY_SELECTED_IDS;
+  const selectedConnectionPoint = isInteractiveTarget ? storeSelectedConnectionPoint : null;
+  const editingTextShapeId = isInteractiveTarget ? storeEditingTextShapeId : null;
 
   const selectShapes = useEditorStore((s) => s.selectShapes);
   const selectAllShapes = useEditorStore((s) => s.selectAllShapes);
@@ -745,7 +778,7 @@ export function Viewport() {
             height: nextHeight,
           },
     );
-    if (scrollEl) {
+    if (scrollEl && isFocusedPane) {
       syncViewportScroll({
         viewportWidthPx: scrollEl.clientWidth,
         viewportHeightPx: scrollEl.clientHeight,
@@ -757,7 +790,7 @@ export function Viewport() {
         scrollHeightPx: scrollEl.scrollHeight,
       });
     }
-  }, [heightPx, syncViewportScroll]);
+  }, [heightPx, isFocusedPane, syncViewportScroll]);
 
   useLayoutEffect(() => {
     syncRulers();
@@ -780,13 +813,13 @@ export function Viewport() {
 
   // Apply programmatic scroll requests from Pan & Zoom pane / Fit Page
   useEffect(() => {
-    if (!scrollRequest) return;
+    if (!isFocusedPane || !scrollRequest) return;
     const scrollEl = scrollRef.current;
     if (!scrollEl) return;
     scrollEl.scrollLeft = scrollRequest.left;
     scrollEl.scrollTop = scrollRequest.top;
     syncRulers();
-  }, [scrollRequest, syncRulers]);
+  }, [isFocusedPane, scrollRequest, syncRulers]);
 
   // Preserve zoom-to-cursor anchor after React commits the zoomed page dimensions
   useLayoutEffect(() => {
@@ -823,6 +856,9 @@ export function Viewport() {
     const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
+      if (!isFocusedPane) {
+        onFocusPane?.();
+      }
       const pt = clientToVisio(e.clientX, e.clientY);
       const curZoom = useEditorStore.getState().zoom;
       const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
@@ -839,10 +875,11 @@ export function Viewport() {
     };
     scrollEl.addEventListener('wheel', onWheel, { passive: false });
     return () => scrollEl.removeEventListener('wheel', onWheel);
-  }, [clientToVisio, setZoom]);
+  }, [clientToVisio, isFocusedPane, onFocusPane, setZoom]);
 
   // Space-pan & Delete/Backspace keyboard handling
   useEffect(() => {
+    if (!isFocusedPane) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditableElement(e.target)) return;
 
@@ -907,6 +944,7 @@ export function Viewport() {
     deleteSelectedShapes,
     editingTextShapeId,
     formatPainterStyle,
+    isFocusedPane,
     selectedConnectionPoint,
     selectedGuideId,
     selectedShapeIds.length,
@@ -3580,6 +3618,11 @@ export function Viewport() {
   return (
     <div
       className="relative flex flex-1 flex-col overflow-hidden bg-[#E6E6E6] select-none"
+      onMouseDownCapture={() => {
+        if (!isFocusedPane) {
+          onFocusPane?.();
+        }
+      }}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -3741,7 +3784,7 @@ export function Viewport() {
             >
               <defs>
                 <pattern
-                  id={`visio-grid-${page.id}`}
+                  id={`visio-grid-${paneKey}-${page.id}`}
                   width={dynamicGrid.majorStepPx}
                   height={dynamicGrid.majorStepPx}
                   patternUnits="userSpaceOnUse"
@@ -3800,7 +3843,7 @@ export function Viewport() {
                         y={hasVisibleMargin ? mTopPx : 0}
                         width={hasVisibleMargin ? gridW : widthPx}
                         height={hasVisibleMargin ? gridH : heightPx}
-                        fill={`url(#visio-grid-${page.id})`}
+                        fill={`url(#visio-grid-${paneKey}-${page.id})`}
                         pointerEvents="none"
                       />
                     )}
@@ -4017,6 +4060,7 @@ export function Viewport() {
                 isConnectorDragging={isConnectorDragging}
                 activeGlueTarget={activeGlueTarget}
                 selectedConnectionPoint={selectedConnectionPoint}
+                svgIdPrefix={paneKey}
                 onPointerDownConnectionPoint={handlePointerDownConnectionPoint}
                 onContextMenuConnectionPoint={handleContextMenuConnectionPoint}
               />
@@ -4145,30 +4189,32 @@ export function Viewport() {
               )}
 
               {/* Selection Box, Resize/Rotate/Control/Connector Handles, Dynamic Guides, Marquee */}
-              <SelectionOverlay
-                doc={doc}
-                page={page}
-                zoom={zoom}
-                selectedShapeIds={selectedShapeIds}
-                dynamicGuides={dynamicGuides}
-                activeGlueTarget={activeGlueTarget}
-                marqueeRect={marqueeRect}
-                connectorRoutes={connectorRoutes}
-                onStartResizeHandle={handleStartResizeHandle}
-                onStartRotateHandle={handleStartRotateHandle}
-                onStartConnectorHandle={handleStartConnectorHandle}
-                onStartConnectorSegment={handleStartConnectorSegment}
-                onStartControlHandle={handleStartControlHandle}
-                onStartConnectorTextDrag={handleStartConnectorTextDrag}
-                onDoubleClickShape={(shapeId) => {
-                  selectShapes([shapeId]);
-                  setEditingTextShapeId(shapeId);
-                }}
-              />
+              {isFocusedPane && (
+                <SelectionOverlay
+                  doc={doc}
+                  page={page}
+                  zoom={zoom}
+                  selectedShapeIds={selectedShapeIds}
+                  dynamicGuides={dynamicGuides}
+                  activeGlueTarget={activeGlueTarget}
+                  marqueeRect={marqueeRect}
+                  connectorRoutes={connectorRoutes}
+                  onStartResizeHandle={handleStartResizeHandle}
+                  onStartRotateHandle={handleStartRotateHandle}
+                  onStartConnectorHandle={handleStartConnectorHandle}
+                  onStartConnectorSegment={handleStartConnectorSegment}
+                  onStartControlHandle={handleStartControlHandle}
+                  onStartConnectorTextDrag={handleStartConnectorTextDrag}
+                  onDoubleClickShape={(shapeId) => {
+                    selectShapes([shapeId]);
+                    setEditingTextShapeId(shapeId);
+                  }}
+                />
+              )}
             </svg>
 
             {/* Inline HTML Text Editor Overlay */}
-            {editingTextShapeId !== null && (
+            {isFocusedPane && editingTextShapeId !== null && (
               <InlineTextEditor
                 doc={doc}
                 page={page}

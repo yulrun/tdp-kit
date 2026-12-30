@@ -1,8 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
   Columns2,
   GitCommitHorizontal,
+  LayoutPanelLeft,
   MousePointer2,
   Redo2,
   Save,
@@ -40,8 +42,12 @@ export function TitleBar() {
 
   const activeMode = useWorkspaceStore((s) => s.activeMode);
   const layoutMode = useWorkspaceStore((s) => s.layoutMode);
+  const splitKind = useWorkspaceStore((s) => s.splitKind);
   const activePane = useWorkspaceStore((s) => s.activePane);
   const toggleSplitMode = useWorkspaceStore((s) => s.toggleSplitMode);
+  const enterStandardSplit = useWorkspaceStore((s) => s.enterStandardSplit);
+  const enterDocumentSplit = useWorkspaceStore((s) => s.enterDocumentSplit);
+  const exitSplitMode = useWorkspaceStore((s) => s.exitSplitMode);
   const hasOpenWorkbook = useSheetStore((s) => s.hasOpenWorkbook);
   const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
   const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
@@ -84,7 +90,34 @@ export function TitleBar() {
   const [query, setQuery] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
+  const [splitMenuOpen, setSplitMenuOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const splitMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!splitMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (splitMenuRef.current && !splitMenuRef.current.contains(e.target as Node)) {
+        setSplitMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSplitMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [splitMenuOpen]);
+
+  const canDocSplit = isSheetActive
+    ? Boolean(activeWorkbook && activeWorkbook.sheets.length >= 2)
+    : hasOpenDocument && doc.pages.length >= 2;
+  const docSplitDisabledReason = isSheetActive
+    ? 'Requires at least 2 worksheets in the active workbook'
+    : 'Requires at least 2 pages in the active drawing';
 
   const handleQuickSave = async () => {
     if (isSheetActive && activeWorkbook) {
@@ -371,8 +404,16 @@ export function TitleBar() {
         shortcut: 'Ctrl+Alt+S',
         run: () => toggleSplitMode(),
       },
+      {
+        id: 'sheet-doc-split',
+        label: 'Document Split Screen',
+        keywords: 'document split screen two sheets pages side by side active workbook',
+        run: () => {
+          enterDocumentSplit();
+        },
+      },
     ],
-    [layoutMode, setStatusMessage, toggleSplitMode],
+    [enterDocumentSplit, layoutMode, setStatusMessage, toggleSplitMode],
   );
 
   const visioCommands = useMemo<CommandItem[]>(
@@ -535,6 +576,14 @@ export function TitleBar() {
         run: () => toggleSplitMode(),
       },
       {
+        id: 'doc-split',
+        label: 'Document Split Screen',
+        keywords: 'document split screen two pages sheets side by side active drawing',
+        run: () => {
+          enterDocumentSplit();
+        },
+      },
+      {
         id: 'new-flowchart',
         label: 'New Basic Flowchart',
         keywords: 'new template flowchart',
@@ -556,6 +605,7 @@ export function TitleBar() {
     [
       applyBooleanOp,
       doc,
+      enterDocumentSplit,
       fileName,
       newDocument,
       reLayoutActivePage,
@@ -722,7 +772,13 @@ export function TitleBar() {
                 : 'bg-[#2B579A] text-white'
             }`}
           >
-            {activePane === 'sheet' && hasOpenWorkbook ? 'Sheets' : 'Visio'}
+            {splitKind === 'document'
+              ? activePane === 'sheet' && hasOpenWorkbook
+                ? 'Doc Split · Sheets'
+                : 'Doc Split · Visio'
+              : activePane === 'sheet' && hasOpenWorkbook
+                ? 'Sheets'
+                : 'Visio'}
           </span>
         )}
         <span className="truncate">
@@ -756,29 +812,130 @@ export function TitleBar() {
         )}
       </div>
 
-      {/* Right: Split View toggle + Download button + Office-style Quick Search */}
+      {/* Right: Split View split-button + Download button + Office-style Quick Search */}
       <div className="flex min-w-0 shrink-0 items-center justify-end gap-2">
-        <button
-          type="button"
-          data-testid="toggle-split-view"
-          aria-pressed={layoutMode === 'split'}
-          onClick={toggleSplitMode}
-          title={
-            layoutMode === 'split'
-              ? 'Return to Standard View (Ctrl+Alt+S)'
-              : 'Split View: Visio | Sheets (Ctrl+Alt+S)'
-          }
-          className={`flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-            layoutMode === 'split'
-              ? 'bg-white/25 text-white ring-1 ring-white/40'
-              : 'bg-white/10 text-white/90 hover:bg-white/20'
-          }`}
-        >
-          <Columns2 className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">
-            {layoutMode === 'split' ? 'Exit Split' : 'Split View'}
-          </span>
-        </button>
+        <div ref={splitMenuRef} className="relative flex items-stretch">
+          <button
+            type="button"
+            data-testid="toggle-split-view"
+            aria-pressed={layoutMode === 'split'}
+            onClick={toggleSplitMode}
+            title={
+              layoutMode === 'split'
+                ? 'Return to Standard View (Ctrl+Alt+S)'
+                : 'Split View: Visio | Sheets (Ctrl+Alt+S)'
+            }
+            className={`flex items-center gap-1 rounded-l px-2 py-0.5 text-[11px] font-medium transition-colors ${
+              layoutMode === 'split'
+                ? 'bg-white/25 text-white ring-1 ring-white/40'
+                : 'bg-white/10 text-white/90 hover:bg-white/20'
+            }`}
+          >
+            <Columns2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {layoutMode === 'split'
+                ? splitKind === 'document'
+                  ? 'Exit Doc Split'
+                  : 'Exit Split'
+                : 'Split View'}
+            </span>
+          </button>
+          <button
+            type="button"
+            data-testid="split-view-menu-toggle"
+            aria-label="Split View options"
+            aria-haspopup="menu"
+            aria-expanded={splitMenuOpen}
+            title="Split View modes"
+            onClick={() => setSplitMenuOpen((v) => !v)}
+            className={`flex items-center rounded-r border-l border-white/20 px-1 py-0.5 text-white/90 transition-colors ${
+              layoutMode === 'split' || splitMenuOpen
+                ? 'bg-white/25 ring-1 ring-white/40'
+                : 'bg-white/10 hover:bg-white/20'
+            }`}
+          >
+            <ChevronDown className="h-3 w-3" />
+          </button>
+
+          {splitMenuOpen && (
+            <div
+              role="menu"
+              data-testid="split-view-menu"
+              className="absolute top-full right-0 z-50 mt-1 w-72 overflow-hidden rounded border border-[#C8C6C4] bg-white py-1 text-[#201F1E] shadow-xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-standard-split"
+                onClick={() => {
+                  setSplitMenuOpen(false);
+                  enterStandardSplit();
+                }}
+                className={`flex w-full items-start gap-2.5 px-3 py-2 text-left text-[11px] hover:bg-[#F3F2F1] ${
+                  layoutMode === 'split' && splitKind === 'workspace' ? 'bg-[#E1ECFA]/60' : ''
+                }`}
+              >
+                <Columns2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2B579A]" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between font-semibold text-[#201F1E]">
+                    <span>Standard Split Screen</span>
+                    <span className="text-[10px] font-normal text-[#605E5C]">Ctrl+Alt+S</span>
+                  </div>
+                  <div className="mt-0.5 text-[10.5px] text-[#605E5C]">
+                    Drag open Visio &amp; Sheets tabs freely between left and right panes.
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-document-split"
+                disabled={!canDocSplit}
+                title={!canDocSplit ? docSplitDisabledReason : undefined}
+                onClick={() => {
+                  if (!canDocSplit) return;
+                  setSplitMenuOpen(false);
+                  enterDocumentSplit();
+                }}
+                className={`flex w-full items-start gap-2.5 px-3 py-2 text-left text-[11px] ${
+                  !canDocSplit
+                    ? 'cursor-not-allowed opacity-50'
+                    : layoutMode === 'split' && splitKind === 'document'
+                      ? 'bg-[#E1ECFA]/60 hover:bg-[#F3F2F1]'
+                      : 'hover:bg-[#F3F2F1]'
+                }`}
+              >
+                <LayoutPanelLeft className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#217346]" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-[#201F1E]">Document Split Screen</div>
+                  <div className="mt-0.5 text-[10.5px] text-[#605E5C]">
+                    {canDocSplit
+                      ? 'View 2 separate pages or sheets from the active document side by side.'
+                      : docSplitDisabledReason}
+                  </div>
+                </div>
+              </button>
+
+              {layoutMode === 'split' && (
+                <>
+                  <div className="my-1 border-t border-[#EDEBE9]" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setSplitMenuOpen(false);
+                      exitSplitMode();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] font-medium text-[#A4262C] hover:bg-[#FDE7E9]"
+                  >
+                    Exit Split View
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
         <DownloadLatestButton />
         <div className={`relative flex items-center ${!hasAnyOpenDoc ? 'opacity-45' : ''}`}>
         <div className="flex items-center gap-1.5 rounded bg-white/15 px-2 py-0.5 text-[11px] text-white/85 focus-within:bg-white focus-within:text-[#201F1E]">

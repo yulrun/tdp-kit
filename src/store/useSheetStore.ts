@@ -621,12 +621,24 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     const target = state.openWorkbooks.find((s) => s.id === id);
     if (!target) return;
 
-    const synced = state.openWorkbooks.map((s) =>
-      s.id === state.activeWorkbookId ? { ...s, zoom: state.zoom } : s,
-    );
+    const synced = state.openWorkbooks.map((s) => {
+      if (s.id !== state.activeWorkbookId) return s;
+      return {
+        ...s,
+        zoom: state.zoom,
+        selectionBySheet: {
+          ...(s.selectionBySheet ?? {}),
+          [s.activeSheetId]: {
+            activeCell: state.activeCell,
+            selection: state.selection,
+          },
+        },
+      };
+    });
     const activeSheet =
       target.workbook.sheets.find((ws) => ws.id === target.activeSheetId) ??
       target.workbook.sheets[0];
+    const savedSel = activeSheet ? target.selectionBySheet?.[activeSheet.id] : undefined;
 
     set({
       openWorkbooks: synced,
@@ -637,7 +649,11 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       selectedDrawingId: null,
       showGridlines: activeSheet ? activeSheet.showGridlines : state.showGridlines,
       showHeadings: activeSheet ? activeSheet.showHeadings : state.showHeadings,
-      ...resolveSheetSelection(activeSheet, DEFAULT_CELL_REF),
+      ...resolveSheetSelection(
+        activeSheet,
+        savedSel?.activeCell ?? DEFAULT_CELL_REF,
+        savedSel?.selection,
+      ),
     });
   },
 
@@ -682,12 +698,17 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       const next = remaining[nextIdx];
       const nextSheet =
         next.workbook.sheets.find((ws) => ws.id === next.activeSheetId) ?? next.workbook.sheets[0];
+      const savedSel = nextSheet ? next.selectionBySheet?.[nextSheet.id] : undefined;
       return {
         openWorkbooks: remaining,
         activeWorkbookId: next.id,
         hasOpenWorkbook: true,
         zoom: next.zoom,
-        ...resolveSheetSelection(nextSheet, DEFAULT_CELL_REF),
+        ...resolveSheetSelection(
+          nextSheet,
+          savedSel?.activeCell ?? DEFAULT_CELL_REF,
+          savedSel?.selection,
+        ),
         clipboard: nextClipboard,
         pendingCloseWorkbookId: nextPendingCloseId,
         drawingToolMode: 'select',
@@ -783,6 +804,13 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
       const active = state.openWorkbooks.find((s) => s.id === state.activeWorkbookId);
       const targetSheet = active?.workbook.sheets.find((ws) => ws.id === sheetId);
       if (!active || !targetSheet) return state;
+      const savedMap = {
+        ...(active.selectionBySheet ?? {}),
+        [active.activeSheetId]: {
+          activeCell: state.activeCell,
+          selection: state.selection,
+        },
+      };
       return {
         ...resolveSheetSelection(targetSheet, DEFAULT_CELL_REF),
         drawingToolMode: 'select',
@@ -792,6 +820,7 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
           return {
             ...s,
             activeSheetId: sheetId,
+            selectionBySheet: savedMap,
             workbook: { ...s.workbook, activeSheetId: sheetId },
           };
         }),
@@ -931,7 +960,24 @@ export const useSheetStore = create<SheetStoreState>((set, get) => ({
     set((curr) => {
       const session = curr.openWorkbooks.find((s) => s.id === curr.activeWorkbookId);
       const ws = session?.workbook.sheets.find((s) => s.id === session.activeSheetId);
-      return resolveSheetSelection(ws, clampedActive, clampedRange);
+      const resolved = resolveSheetSelection(ws, clampedActive, clampedRange);
+      if (!session) return resolved;
+      return {
+        ...resolved,
+        openWorkbooks: curr.openWorkbooks.map((s) => {
+          if (s.id !== curr.activeWorkbookId) return s;
+          return {
+            ...s,
+            selectionBySheet: {
+              ...(s.selectionBySheet ?? {}),
+              [s.activeSheetId]: {
+                activeCell: resolved.activeCell,
+                selection: resolved.selection,
+              },
+            },
+          };
+        }),
+      };
     });
   },
 

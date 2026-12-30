@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Save,
   ScrollText,
+  Settings,
   ShieldCheck,
   Tags,
   Trash2,
@@ -77,7 +78,7 @@ import {
   type RecentFileRecord,
 } from '@/utils/recentFilesStorage';
 
-export type BackstageSection = 'info' | 'new' | 'open' | 'save' | 'export';
+export type BackstageSection = 'info' | 'new' | 'open' | 'save' | 'export' | 'settings';
 
 const SAVE_FORMATS: Array<{ value: VsdxOutputFormat; label: string; desc: string }> = [
   { value: 'vsdx', label: 'Visio Drawing (*.vsdx)', desc: 'Modern OPC XML drawing (recommended)' },
@@ -172,6 +173,9 @@ export function BackstageMenu() {
   const lastAutoSavedAt = useEditorStore((s) => s.lastAutoSavedAt);
   const setAutoSaveEnabled = useEditorStore((s) => s.setAutoSaveEnabled);
   const setAutoSaveIntervalMinutes = useEditorStore((s) => s.setAutoSaveIntervalMinutes);
+  const rememberSplitTabLayout = useWorkspaceStore((s) => s.rememberSplitTabLayout);
+  const setRememberSplitTabLayout = useWorkspaceStore((s) => s.setRememberSplitTabLayout);
+  const resetWorkspaceSettings = useWorkspaceStore((s) => s.resetWorkspaceSettings);
   const markDocumentSaved = useEditorStore((s) => s.markDocumentSaved);
   const updateDocumentMetadata = useEditorStore((s) => s.updateDocumentMetadata);
   const fileLoadLog = useEditorStore((s) => s.fileLoadLog);
@@ -650,6 +654,7 @@ export function BackstageMenu() {
     { id: 'open', label: 'Open', icon: <FolderOpen className="h-4 w-4" /> },
     { id: 'save', label: 'Save / Save As', icon: <Save className="h-4 w-4" /> },
     { id: 'export', label: 'Export & Print', icon: <Download className="h-4 w-4" /> },
+    { id: 'settings', label: 'Settings', icon: <Settings className="h-4 w-4" /> },
   ];
 
   return (
@@ -710,6 +715,115 @@ export function BackstageMenu() {
         )}
 
         <div className="mx-auto w-full max-w-4xl px-10 py-8">
+          {/* SETTINGS */}
+          {section === 'settings' && (
+            <div className="space-y-6">
+              <div>
+                <h1 className="text-[22px] font-light text-[#201F1E]">Settings</h1>
+                <p className="mt-1 text-[12px] text-[#605E5C]">
+                  Per-user preferences saved locally in this browser.
+                </p>
+              </div>
+
+              <section className="space-y-4 rounded border border-[#D2D0CE] bg-[#FAF9F8] p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="text-[13px] font-semibold text-[#201F1E]">
+                      Split Screen &amp; Workspace
+                    </h2>
+                    <p className="mt-0.5 text-[11px] text-[#605E5C]">
+                      Control how Standard Split Screen arranges Visio and Spreadsheet tabs.
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                      rememberSplitTabLayout
+                        ? 'bg-[#E1ECFA] text-[#1E447E]'
+                        : 'bg-[#EDEBE9] text-[#605E5C]'
+                    }`}
+                  >
+                    {rememberSplitTabLayout ? 'Saving layout' : 'Default (Visio | Sheets)'}
+                  </span>
+                </div>
+
+                <label className="flex cursor-pointer items-start gap-3 rounded border border-[#E1DFDD] bg-white p-3.5 hover:border-[#C8C6C4]">
+                  <input
+                    type="checkbox"
+                    data-testid="setting-remember-split-layout"
+                    checked={rememberSplitTabLayout}
+                    onChange={(e) => setRememberSplitTabLayout(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#2B579A]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12px] font-semibold text-[#201F1E]">
+                      Remember split screen tab layout
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-[#605E5C]">
+                      Off by default. When turned off, entering Standard Split Screen resets tabs
+                      to <strong>Visio on the left</strong> and <strong>Sheets on the right</strong>.
+                      When turned on, custom left/right tab placement is saved for your user profile
+                      in browser storage.
+                    </p>
+                  </div>
+                </label>
+              </section>
+
+              <section className="space-y-3 rounded border border-[#D2D0CE] bg-[#FAF9F8] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-[13px] font-semibold text-[#201F1E]">Auto-Save</h2>
+                    <p className="mt-0.5 text-[11px] text-[#605E5C]">
+                      Periodically stores recovery snapshots in browser storage (IndexedDB).
+                    </p>
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-2 text-[12px] font-medium text-[#323130]">
+                    <input
+                      type="checkbox"
+                      checked={autoSaveEnabled}
+                      onChange={(e) => setAutoSaveEnabled(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-[#2B579A]"
+                    />
+                    Enable periodic auto-save
+                  </label>
+                </div>
+
+                <div className="max-w-xs">
+                  <label
+                    htmlFor="settings-autosave-interval"
+                    className="block text-[11px] font-semibold text-[#323130]"
+                  >
+                    Auto-save interval
+                  </label>
+                  <select
+                    id="settings-autosave-interval"
+                    value={String(autoSaveIntervalMinutes)}
+                    onChange={(e) => setAutoSaveIntervalMinutes(Number(e.target.value))}
+                    className="mt-1 w-full rounded border border-[#C8C6C4] bg-white px-2.5 py-1.5 text-[12px] text-[#201F1E] outline-none focus:border-[#2B579A]"
+                  >
+                    <option value="1">1 minute</option>
+                    <option value="2">2 minutes</option>
+                    <option value="5">5 minutes</option>
+                    <option value="10">10 minutes</option>
+                    <option value="15">15 minutes</option>
+                    <option value="30">30 minutes</option>
+                  </select>
+                </div>
+              </section>
+
+              <div className="flex items-center justify-end gap-2 border-t border-[#EDEBE9] pt-4">
+                <button
+                  type="button"
+                  data-testid="setting-reset-defaults"
+                  onClick={() => resetWorkspaceSettings()}
+                  className="flex items-center gap-1.5 rounded border border-[#C8C6C4] bg-white px-3 py-1.5 text-[12px] font-medium text-[#323130] hover:bg-[#F3F2F1]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Reset to Defaults
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* NEW */}
           {section === 'new' && (
             <div className="space-y-10">

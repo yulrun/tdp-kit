@@ -22,6 +22,33 @@ import {
   type FileSystemFileHandleLike,
 } from '@/utils/fileSystemAccess';
 import { resolveShellTheme } from '@/utils/shellTheme';
+import {
+  clearSavedSplitAssignments,
+  DEFAULT_USER_SETTINGS,
+  loadSavedSplitAssignments,
+  loadUserSettings,
+  resetUserSettings,
+  saveSavedSplitAssignments,
+  saveUserSettings,
+} from '@/utils/userSettingsStorage';
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (key) => map.get(key) ?? null,
+    key: (index) => Array.from(map.keys())[index] ?? null,
+    removeItem: (key) => {
+      map.delete(key);
+    },
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+  };
+}
 
 function createMockHandle(name: string): FileSystemFileHandleLike {
   return {
@@ -463,5 +490,247 @@ describe('useWorkspaceStore split-screen mode (MT7)', () => {
     expect(useEditorStore.getState().showInspectorPane).toBe(true);
     expect(useWorkspaceStore.getState().showSheetInspectorPane).toBe(false);
     expect(useWorkspaceStore.getState().savedStandardPanels).toBeNull();
+  });
+});
+
+describe('userSettingsStorage (per-user split preferences)', () => {
+  it('defaults rememberSplitTabLayout to false and supports save, load, and reset', () => {
+    const storage = createMemoryStorage();
+    expect(loadUserSettings(storage)).toEqual(DEFAULT_USER_SETTINGS);
+    expect(loadUserSettings(storage).rememberSplitTabLayout).toBe(false);
+
+    saveUserSettings({ rememberSplitTabLayout: true }, storage);
+    expect(loadUserSettings(storage).rememberSplitTabLayout).toBe(true);
+
+    saveSavedSplitAssignments({ 'visio:1': 'right', 'sheet:2': 'left' }, storage);
+    expect(loadSavedSplitAssignments(storage)).toEqual({
+      'visio:1': 'right',
+      'sheet:2': 'left',
+    });
+
+    clearSavedSplitAssignments(storage);
+    expect(loadSavedSplitAssignments(storage)).toEqual({});
+
+    saveSavedSplitAssignments({ 'visio:1': 'right' }, storage);
+    resetUserSettings(storage);
+    expect(loadUserSettings(storage)).toEqual(DEFAULT_USER_SETTINGS);
+    expect(loadSavedSplitAssignments(storage)).toEqual({});
+  });
+});
+
+describe('flexible standard split & document split screen', () => {
+  const closeAllDocsAndWorkbooks = () => {
+    for (const d of [...useEditorStore.getState().openDocuments]) {
+      useEditorStore.getState().closeDocument(d.id);
+    }
+    for (const w of [...useSheetStore.getState().openWorkbooks]) {
+      useSheetStore.getState().closeWorkbook(w.id);
+    }
+    useWorkspaceStore.getState().resetWorkspaceSettings();
+    useWorkspaceStore.getState().exitSplitMode();
+  };
+
+  beforeEach(() => {
+    closeAllDocsAndWorkbooks();
+  });
+
+  afterEach(() => {
+    closeAllDocsAndWorkbooks();
+  });
+
+  it('defaults to Visio left and Sheets right, allows cross-pane dragging and reordering, and auto-exits when a pane empties', () => {
+    const ws = useWorkspaceStore.getState();
+    const v1 = ws.createNewVisioDocument('blank');
+    const v2 = ws.createNewVisioDocument('blank');
+    const s1 = ws.createNewSpreadsheet('BookA.xlsx');
+    const s2 = ws.createNewSpreadsheet('BookB.xlsx');
+
+    ws.enterStandardSplit();
+    const entered = useWorkspaceStore.getState();
+    expect(entered.layoutMode).toBe('split');
+    expect(entered.splitKind).toBe('workspace');
+    expect(entered.paneTabs.left).toEqual([
+      { kind: 'visio', id: v1 },
+      { kind: 'visio', id: v2 },
+    ]);
+    expect(entered.paneTabs.right).toEqual([
+      { kind: 'sheet', id: s1 },
+      { kind: 'sheet', id: s2 },
+    ]);
+
+    // Mix & match: move v2 to right, s1 to left
+    useWorkspaceStore.getState().moveTabToPane({ kind: 'visio', id: v2 }, 'right', 0);
+    useWorkspaceStore.getState().moveTabToPane({ kind: 'sheet', id: s1 }, 'left');
+    expect(useWorkspaceStore.getState().paneTabs.left).toEqual([
+      { kind: 'visio', id: v1 },
+      { kind: 'sheet', id: s1 },
+    ]);
+    expect(useWorkspaceStore.getState().paneTabs.right).toEqual([
+      { kind: 'visio', id: v2 },
+      { kind: 'sheet', id: s2 },
+    ]);
+
+    // Intra-pane reorder on left
+    useWorkspaceStore.getState().moveTabToPane({ kind: 'sheet', id: s1 }, 'left', 0);
+    expect(useWorkspaceStore.getState().paneTabs.left).toEqual([
+      { kind: 'sheet', id: s1 },
+      { kind: 'visio', id: v1 },
+    ]);
+
+    // Closing the last tab of a previously populated pane auto-exits Split View
+    useSheetStore.getState().closeWorkbook(s2);
+    expect(useWorkspaceStore.getState().layoutMode).toBe('split');
+    useEditorStore.getState().closeDocument(v2);
+    expect(useWorkspaceStore.getState().layoutMode).toBe('standard');
+  });
+
+  it('auto-exits Standard Split View when dragging the last tab out of a pane leaves it empty', () => {
+    const ws = useWorkspaceStore.getState();
+    const v1 = ws.createNewVisioDocument('blank');
+    const s1 = ws.createNewSpreadsheet('Solo.xlsx');
+
+    ws.enterStandardSplit();
+    expect(useWorkspaceStore.getState().paneTabs.left).toEqual([{ kind: 'visio', id: v1 }]);
+    expect(useWorkspaceStore.getState().paneTabs.right).toEqual([{ kind: 'sheet', id: s1 }]);
+
+    useWorkspaceStore.getState().moveTabToPane({ kind: 'sheet', id: s1 }, 'left');
+    expect(useWorkspaceStore.getState().layoutMode).toBe('standard');
+    expect(useWorkspaceStore.getState().activeMode).toBe('sheet');
+  });
+
+  it('resets custom tab layout when rememberSplitTabLayout is false and preserves it when true', () => {
+    const ws = useWorkspaceStore.getState();
+    const v1 = ws.createNewVisioDocument('blank');
+    const s1 = ws.createNewSpreadsheet('Persist.xlsx');
+
+    // Default: false -> does not remember
+    expect(useWorkspaceStore.getState().rememberSplitTabLayout).toBe(false);
+    ws.enterStandardSplit();
+    // Move s1 to left and v1 to right (swap sides)
+    ws.moveTabToPane({ kind: 'sheet', id: s1 }, 'left');
+    // Since moving last tab auto-exits, add another sheet to test non-empty swap
+    const s2 = ws.createNewSpreadsheet('Persist2.xlsx');
+    ws.enterStandardSplit();
+    ws.moveTabToPane({ kind: 'sheet', id: s1 }, 'left');
+    ws.moveTabToPane({ kind: 'visio', id: v1 }, 'right');
+    expect(useWorkspaceStore.getState().paneTabs.left).toEqual([{ kind: 'sheet', id: s1 }]);
+    expect(useWorkspaceStore.getState().paneTabs.right).toHaveLength(2);
+    expect(useWorkspaceStore.getState().paneTabs.right).toContainEqual({ kind: 'sheet', id: s2 });
+    expect(useWorkspaceStore.getState().paneTabs.right).toContainEqual({ kind: 'visio', id: v1 });
+
+    ws.exitSplitMode();
+    ws.enterStandardSplit();
+    // Because rememberSplitTabLayout is false, Visio returns to left and Sheets to right
+    expect(useWorkspaceStore.getState().paneTabs.left).toEqual([{ kind: 'visio', id: v1 }]);
+    expect(useWorkspaceStore.getState().paneTabs.right.map((t) => t.kind)).toEqual([
+      'sheet',
+      'sheet',
+    ]);
+
+    // Now enable rememberSplitTabLayout
+    ws.setRememberSplitTabLayout(true);
+    ws.moveTabToPane({ kind: 'sheet', id: s1 }, 'left');
+    ws.moveTabToPane({ kind: 'visio', id: v1 }, 'right');
+    ws.exitSplitMode();
+    ws.enterStandardSplit();
+    expect(useWorkspaceStore.getState().paneTabs.left).toEqual([{ kind: 'sheet', id: s1 }]);
+    expect(useWorkspaceStore.getState().paneTabs.right).toHaveLength(2);
+    expect(useWorkspaceStore.getState().paneTabs.right).toContainEqual({ kind: 'sheet', id: s2 });
+    expect(useWorkspaceStore.getState().paneTabs.right).toContainEqual({ kind: 'visio', id: v1 });
+
+    // Resetting workspace settings clears remembered state
+    ws.resetWorkspaceSettings();
+    expect(useWorkspaceStore.getState().rememberSplitTabLayout).toBe(false);
+    ws.exitSplitMode();
+    ws.enterStandardSplit();
+    expect(useWorkspaceStore.getState().paneTabs.left).toEqual([{ kind: 'visio', id: v1 }]);
+  });
+
+  it('supports Visio Document Split Screen with opposite-pane lock and auto-exit invariants', () => {
+    const ws = useWorkspaceStore.getState();
+    const docId = ws.createNewVisioDocument('blank');
+
+    // Rejects when drawing has only 1 page
+    expect(useEditorStore.getState().doc.pages.length).toBe(1);
+    expect(ws.enterDocumentSplit()).toBe(false);
+    expect(useWorkspaceStore.getState().layoutMode).toBe('standard');
+
+    // Add 2nd and 3rd pages
+    useEditorStore.getState().addPage({ name: 'Page-2' });
+    useEditorStore.getState().addPage({ name: 'Page-3' });
+    const [p1, p2, p3] = useEditorStore.getState().doc.pages.map((p) => p.id);
+    useEditorStore.getState().setActivePage(p1);
+
+    expect(ws.enterDocumentSplit()).toBe(true);
+    const st = useWorkspaceStore.getState();
+    expect(st.layoutMode).toBe('split');
+    expect(st.splitKind).toBe('document');
+    expect(st.documentSplitRatio).toBe(0.5);
+    expect(st.documentSplitTarget).toEqual({ kind: 'visio', id: docId });
+    expect(st.documentSplitPages).toEqual({ left: p1, right: p2 });
+
+    // Rejects opening opposite pane's page
+    expect(ws.setDocumentSplitPage('left', p2)).toBe(false);
+    expect(ws.setDocumentSplitPage('right', p1)).toBe(false);
+    expect(useWorkspaceStore.getState().documentSplitPages).toEqual({ left: p1, right: p2 });
+
+    // Switching right pane to 3rd page succeeds & focuses right pane
+    expect(ws.setDocumentSplitPage('right', p3)).toBe(true);
+    expect(useWorkspaceStore.getState().documentSplitPages).toEqual({ left: p1, right: p3 });
+    expect(useWorkspaceStore.getState().focusedPane).toBe('right');
+
+    // Deleting pages until < 2 auto-exits Document Split
+    useEditorStore.getState().deletePage(p3);
+    expect(useWorkspaceStore.getState().layoutMode).toBe('split');
+    expect(useWorkspaceStore.getState().documentSplitPages.right).toBe(p2);
+
+    useEditorStore.getState().deletePage(p2);
+    expect(useWorkspaceStore.getState().layoutMode).toBe('standard');
+
+    // Closing target doc also auto-exits
+    useEditorStore.getState().addPage({ name: 'Page-B' });
+    expect(useWorkspaceStore.getState().enterDocumentSplit()).toBe(true);
+    useEditorStore.getState().closeDocument(docId);
+    expect(useWorkspaceStore.getState().layoutMode).toBe('standard');
+  });
+
+  it('supports Sheets Document Split Screen with opposite-pane lock and auto-exit invariants', () => {
+    const ws = useWorkspaceStore.getState();
+    const wbId = ws.createNewSpreadsheet('MultiSheet.xlsx');
+
+    // Rejects when workbook has only 1 sheet
+    expect(ws.enterDocumentSplit()).toBe(false);
+    expect(useWorkspaceStore.getState().layoutMode).toBe('standard');
+
+    const s1 = useSheetStore.getState().openWorkbooks.find((w) => w.id === wbId)!.workbook
+      .sheets[0].id;
+    const s2 = useSheetStore.getState().addWorksheet('Sheet2');
+    const s3 = useSheetStore.getState().addWorksheet('Sheet3');
+    useSheetStore.getState().setActiveSheet(s1);
+
+    expect(ws.enterDocumentSplit()).toBe(true);
+    const st = useWorkspaceStore.getState();
+    expect(st.layoutMode).toBe('split');
+    expect(st.splitKind).toBe('document');
+    expect(st.documentSplitRatio).toBe(0.5);
+    expect(st.documentSplitTarget).toEqual({ kind: 'sheet', id: wbId });
+    expect(st.documentSplitSheets).toEqual({ left: s1, right: s2 });
+
+    // Rejects duplicate sheet in opposite pane
+    expect(ws.setDocumentSplitSheet('left', s2)).toBe(false);
+    expect(ws.setDocumentSplitSheet('right', s1)).toBe(false);
+
+    // Allows selecting 3rd sheet
+    expect(ws.setDocumentSplitSheet('right', s3)).toBe(true);
+    expect(useWorkspaceStore.getState().documentSplitSheets).toEqual({ left: s1, right: s3 });
+    expect(useWorkspaceStore.getState().focusedPane).toBe('right');
+
+    // Auto-exits when sheet count drops below 2
+    useSheetStore.getState().deleteWorksheet(s3);
+    expect(useWorkspaceStore.getState().layoutMode).toBe('split');
+    expect(useWorkspaceStore.getState().documentSplitSheets.right).toBe(s2);
+
+    useSheetStore.getState().deleteWorksheet(s2);
+    expect(useWorkspaceStore.getState().layoutMode).toBe('standard');
   });
 });

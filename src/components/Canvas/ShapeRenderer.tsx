@@ -2300,6 +2300,7 @@ export interface ShapeRendererProps {
   isBackgroundLayer?: boolean;
   visitedPageIds?: ReadonlySet<number>;
   selectedConnectionPoint?: SelectedConnectionPoint | null;
+  svgIdPrefix?: string;
   onPointerDownConnectionPoint?: (
     e: ReactPointerEvent<SVGGElement>,
     shapeId: number,
@@ -2325,9 +2326,11 @@ function ShapeRendererImpl({
   isBackgroundLayer = false,
   visitedPageIds,
   selectedConnectionPoint = null,
+  svgIdPrefix = '',
   onPointerDownConnectionPoint,
   onContextMenuConnectionPoint,
 }: ShapeRendererProps) {
+  const idPfx = svgIdPrefix ? `${svgIdPrefix}-` : '';
   const pageHeight = page.sheet.cells.PageHeight?.numericValue ?? 11;
   const mapPoint = useMemo(
     () => (pt: Point2D) => visioToScreen(pt.x, pt.y, pageHeight, zoom),
@@ -2427,8 +2430,8 @@ function ShapeRendererImpl({
         layerState.opacity;
       const dashArray = getDashArray(linePattern, strokeWidthPx);
 
-      const dimBeginMarkerId = `dim-arrow-b-${page.id}-${shape.id}`;
-      const dimEndMarkerId = `dim-arrow-e-${page.id}-${shape.id}`;
+      const dimBeginMarkerId = `${idPfx}dim-arrow-b-${page.id}-${shape.id}`;
+      const dimEndMarkerId = `${idPfx}dim-arrow-e-${page.id}-${shape.id}`;
       if (dimGeom.tickStyle === 'arrow') {
         markerDefs.push(
           <marker
@@ -2684,8 +2687,8 @@ function ShapeRendererImpl({
 
       const beginArrow = Math.round(getResolvedNumber(doc, shape, 'BeginArrow', 0));
       const endArrow = Math.round(getResolvedNumber(doc, shape, 'EndArrow', 0));
-      const beginMarkerId = `arrow-b-${page.id}-${shape.id}`;
-      const endMarkerId = `arrow-e-${page.id}-${shape.id}`;
+      const beginMarkerId = `${idPfx}arrow-b-${page.id}-${shape.id}`;
+      const endMarkerId = `${idPfx}arrow-e-${page.id}-${shape.id}`;
 
       if (beginArrow > 0) {
         markerDefs.push(
@@ -2788,7 +2791,7 @@ function ShapeRendererImpl({
     const shdwPattern = Math.round(getResolvedNumber(doc, shape, 'ShdwPattern', 0));
     let filterAttr: string | undefined;
     if (shdwType > 0 || shdwPattern > 0) {
-      const filterId = `shdw-${page.id}-${shape.id}`;
+      const filterId = `${idPfx}shdw-${page.id}-${shape.id}`;
       const dx = getResolvedNumber(doc, shape, 'ShapeShdwOffsetX', 0.04) * SCREEN_DPI * zoom;
       const dy = -getResolvedNumber(doc, shape, 'ShapeShdwOffsetY', -0.04) * SCREEN_DPI * zoom;
       const blur = Math.max(
@@ -2847,8 +2850,8 @@ function ShapeRendererImpl({
     // Arrowheads on open 2-D geometry paths (e.g. legacy .vsd lines drawn as plain shapes).
     const shapeBeginArrow = Math.round(getResolvedNumber(doc, shape, 'BeginArrow', 0));
     const shapeEndArrow = Math.round(getResolvedNumber(doc, shape, 'EndArrow', 0));
-    const shapeBeginMarkerId = `arrow-b-${page.id}-${shape.id}`;
-    const shapeEndMarkerId = `arrow-e-${page.id}-${shape.id}`;
+    const shapeBeginMarkerId = `${idPfx}arrow-b-${page.id}-${shape.id}`;
+    const shapeEndMarkerId = `${idPfx}arrow-e-${page.id}-${shape.id}`;
     if (shapeBeginArrow > 0) {
       markerDefs.push(
         <marker
@@ -3127,6 +3130,7 @@ function ShapeRendererImpl({
           showConnectionPoints={false}
           isBackgroundLayer
           visitedPageIds={nextVisited}
+          svgIdPrefix={svgIdPrefix}
         />
       )}
 
@@ -3199,6 +3203,7 @@ function areShapeRendererPropsEqual(
     prev.isConnectorDragging === next.isConnectorDragging &&
     prev.isBackgroundLayer === next.isBackgroundLayer &&
     prev.visitedPageIds === next.visitedPageIds &&
+    prev.svgIdPrefix === next.svgIdPrefix &&
     prev.onPointerDownConnectionPoint === next.onPointerDownConnectionPoint &&
     prev.onContextMenuConnectionPoint === next.onContextMenuConnectionPoint &&
     areIdArraysEqual(prev.selectedShapeIds, next.selectedShapeIds) &&

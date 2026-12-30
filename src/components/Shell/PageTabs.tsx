@@ -21,14 +21,41 @@ interface ContextMenuState {
   y: number;
 }
 
-export function PageTabs() {
+export interface PageTabsProps {
+  documentId?: string;
+  activePageIdOverride?: number;
+  disabledPageId?: number;
+  onSelectPageOverride?: (pageId: number) => void;
+  onAfterAddPage?: (newPageId: number) => void;
+  onBeforeInteract?: () => void;
+}
+
+export function PageTabs({
+  documentId,
+  activePageIdOverride,
+  disabledPageId,
+  onSelectPageOverride,
+  onAfterAddPage,
+  onBeforeInteract,
+}: PageTabsProps = {}) {
   const hasOpenDocument = useEditorStore((s) => s.hasOpenDocument);
-  const pages = useEditorStore((s) => s.doc.pages);
-  const activePageId = useEditorStore((s) => s.activePageId);
+  const storeActiveDocumentId = useEditorStore((s) => s.activeDocumentId);
+  const storePages = useEditorStore((s) => s.doc.pages);
+  const openDocuments = useEditorStore((s) => s.openDocuments);
+  const storeActivePageId = useEditorStore((s) => s.activePageId);
   const setActivePage = useEditorStore((s) => s.setActivePage);
   const addPage = useEditorStore((s) => s.addPage);
   const renamePage = useEditorStore((s) => s.renamePage);
   const deletePage = useEditorStore((s) => s.deletePage);
+
+  const isTargetActive = !documentId || documentId === storeActiveDocumentId;
+  const targetSession = documentId
+    ? openDocuments.find((d) => d.id === documentId)
+    : undefined;
+  const pages = isTargetActive ? storePages : (targetSession?.doc.pages ?? storePages);
+  const activePageId =
+    activePageIdOverride ??
+    (isTargetActive ? storeActivePageId : (targetSession?.activePageId ?? storeActivePageId));
 
   const [editingPageId, setEditingPageId] = useState<number | null>(null);
   const [draftName, setDraftName] = useState('');
@@ -92,7 +119,8 @@ export function PageTabs() {
 
   const renderTab = (page: VPage) => {
     const isActive = page.id === activePageId;
-    const isEditing = editingPageId === page.id;
+    const isDisabled = disabledPageId !== undefined && page.id === disabledPageId;
+    const isEditing = !isDisabled && editingPageId === page.id;
 
     if (isEditing) {
       return (
@@ -121,20 +149,45 @@ export function PageTabs() {
       <button
         key={page.id}
         type="button"
-        onClick={() => setActivePage(page.id)}
-        onDoubleClick={() => startRename(page)}
-        onContextMenu={(e) => openContextMenu(e, page.id)}
+        disabled={isDisabled}
+        aria-disabled={isDisabled || undefined}
+        onClick={() => {
+          if (isDisabled) return;
+          onBeforeInteract?.();
+          if (onSelectPageOverride) {
+            onSelectPageOverride(page.id);
+          } else {
+            setActivePage(page.id);
+          }
+        }}
+        onDoubleClick={() => {
+          if (isDisabled) return;
+          onBeforeInteract?.();
+          startRename(page);
+        }}
+        onContextMenu={(e) => {
+          if (isDisabled) {
+            e.preventDefault();
+            return;
+          }
+          onBeforeInteract?.();
+          openContextMenu(e, page.id);
+        }}
         title={
-          page.isBackground
-            ? `${page.name} (Background page — double-click to rename, right-click for options)`
-            : `${page.name} (Double-click to rename, right-click for options)`
+          isDisabled
+            ? `${page.name} — Already open in other pane`
+            : page.isBackground
+              ? `${page.name} (Background page — double-click to rename, right-click for options)`
+              : `${page.name} (Double-click to rename, right-click for options)`
         }
         className={`flex h-full items-center gap-1 rounded-b px-3 text-[11px] transition-colors ${
-          isActive
-            ? 'border-x border-b border-[#D2D0CE] bg-white font-semibold text-[#2B579A]'
-            : page.isBackground
-              ? 'text-[#7A7876] hover:bg-[#E1DFDD]'
-              : 'text-[#605E5C] hover:bg-[#E1DFDD]'
+          isDisabled
+            ? 'cursor-not-allowed bg-[#EDEBE9]/60 text-[#A19F9D] opacity-45'
+            : isActive
+              ? 'border-x border-b border-[#D2D0CE] bg-white font-semibold text-[#2B579A]'
+              : page.isBackground
+                ? 'text-[#7A7876] hover:bg-[#E1DFDD]'
+                : 'text-[#605E5C] hover:bg-[#E1DFDD]'
         } ${page.isBackground ? 'italic' : ''}`}
       >
         {page.isBackground && <Layers className="h-2.5 w-2.5 opacity-70" />}
@@ -200,7 +253,13 @@ export function PageTabs() {
         accent="visio"
         title="New Page"
         options={PAGE_TEMPLATE_OPTIONS}
-        onSelect={() => addPage()}
+        onSelect={() => {
+          onBeforeInteract?.();
+          addPage();
+          if (onAfterAddPage) {
+            onAfterAddPage(useEditorStore.getState().activePageId);
+          }
+        }}
         onClose={() => setAddMenuRect(null)}
         testId="visio-new-page-menu"
       />
@@ -222,7 +281,11 @@ export function PageTabs() {
           <button
             type="button"
             onClick={() => {
+              onBeforeInteract?.();
               addPage();
+              if (onAfterAddPage) {
+                onAfterAddPage(useEditorStore.getState().activePageId);
+              }
               setMenu(null);
             }}
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[#E1ECFA] hover:text-[#2B579A]"
@@ -233,10 +296,14 @@ export function PageTabs() {
           <button
             type="button"
             onClick={() => {
+              onBeforeInteract?.();
               addPage({
                 isBackground: true,
                 name: `VBackground-${backgroundPages.length + 1}`,
               });
+              if (onAfterAddPage) {
+                onAfterAddPage(useEditorStore.getState().activePageId);
+              }
               setMenu(null);
             }}
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-[#E1ECFA] hover:text-[#2B579A]"

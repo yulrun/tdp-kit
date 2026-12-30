@@ -355,6 +355,7 @@ export interface OpenWorkbookSession {
   workbook: SWorkbook;
   activeSheetId: string;
   zoom: number;
+  selectionBySheet?: Record<string, { activeCell: SCellRef; selection: SRangeRef }>;
   hasUnsavedChanges: boolean;
   lastAutoSavedAt: string | null;
   canUndo: boolean;

@@ -54,7 +54,23 @@ interface ContextMenuState {
   shapeId?: string;
 }
 
-export function SheetWorkspace() {
+export interface SheetWorkspaceProps {
+  workbookId?: string;
+  sheetIdOverride?: string;
+  disabledSheetId?: string;
+  isFocusedPane?: boolean;
+  onSelectSheetOverride?: (sheetId: string) => void;
+  onFocusPane?: () => void;
+}
+
+export function SheetWorkspace({
+  workbookId,
+  sheetIdOverride,
+  disabledSheetId,
+  isFocusedPane = true,
+  onSelectSheetOverride,
+  onFocusPane,
+}: SheetWorkspaceProps = {}) {
   const openWorkbooks = useSheetStore((s) => s.openWorkbooks);
   const activeWorkbookId = useSheetStore((s) => s.activeWorkbookId);
   const showFormulaBar = useSheetStore((s) => s.showFormulaBar);
@@ -63,9 +79,9 @@ export function SheetWorkspace() {
   const showFormulas = useSheetStore((s) => s.showFormulas);
   const formatPainterStyle = useSheetStore((s) => s.formatPainterStyle);
   const formulaAudit = useSheetStore((s) => s.formulaAudit);
-  const zoom = useSheetStore((s) => s.zoom);
-  const activeCell = useSheetStore((s) => s.activeCell);
-  const selection = useSheetStore((s) => s.selection);
+  const storeZoom = useSheetStore((s) => s.zoom);
+  const storeActiveCell = useSheetStore((s) => s.activeCell);
+  const storeSelection = useSheetStore((s) => s.selection);
   const clipboard = useSheetStore((s) => s.clipboard);
 
   const setActiveSheet = useSheetStore((s) => s.setActiveSheet);
@@ -143,22 +159,41 @@ export function SheetWorkspace() {
     indices: number[];
   } | null>(null);
 
-  const session = openWorkbooks.find((s) => s.id === activeWorkbookId);
+  const effectiveWorkbookId = workbookId ?? activeWorkbookId;
+  const session = openWorkbooks.find((s) => s.id === effectiveWorkbookId);
   const workbook = session?.workbook;
+  const effectiveSheetId = sheetIdOverride ?? session?.activeSheetId;
   const activeSheet =
-    workbook?.sheets.find((ws) => ws.id === session?.activeSheetId) ?? workbook?.sheets[0];
+    workbook?.sheets.find((ws) => ws.id === effectiveSheetId) ?? workbook?.sheets[0];
+
+  const isUsingStoreActive =
+    isFocusedPane &&
+    effectiveWorkbookId === activeWorkbookId &&
+    (!sheetIdOverride || sheetIdOverride === session?.activeSheetId);
+
+  const savedSheetSel = activeSheet
+    ? session?.selectionBySheet?.[activeSheet.id]
+    : undefined;
+
+  const activeCell: SCellRef = isUsingStoreActive
+    ? storeActiveCell
+    : (savedSheetSel?.activeCell ?? { row: 0, col: 0 });
+  const selection: SRangeRef = isUsingStoreActive
+    ? storeSelection
+    : (savedSheetSel?.selection ?? { startRow: 0, startCol: 0, endRow: 0, endCol: 0 });
+  const zoom = isUsingStoreActive ? storeZoom : (session?.zoom ?? 1);
 
   const currentCell = activeSheet?.cells[cellKey(activeCell.row, activeCell.col)];
   const rawCellValue = formatCellInput(currentCell);
 
-  // Cancel editing when switching workbooks or sheets
+  // Cancel editing when switching workbooks, sheets, or losing pane focus
   useEffect(() => {
     setIsEditing(false);
     setDraft('');
     setCaretPos(0);
     setContextMenu(null);
     activeRefSpanRef.current = null;
-  }, [activeWorkbookId, activeSheet?.id]);
+  }, [effectiveWorkbookId, activeSheet?.id, isFocusedPane]);
 
   // Keep draft synchronized with active cell when not editing
   useEffect(() => {
@@ -809,7 +844,12 @@ export function SheetWorkspace() {
     : null;
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden bg-white">
+    <div
+      className="flex flex-1 flex-col overflow-hidden bg-white"
+      onMouseDownCapture={() => {
+        if (!isFocusedPane) onFocusPane?.();
+      }}
+    >
       {/* Formula Bar */}
       {showFormulaBar && (
         <SheetFormulaBar
@@ -958,8 +998,23 @@ export function SheetWorkspace() {
       <SheetTabs
         sheets={workbook.sheets}
         activeSheetId={activeSheet.id}
-        onSelectSheet={setActiveSheet}
-        onAddSheet={(templateId) => addWorksheet(undefined, templateId)}
+        disabledSheetId={disabledSheetId}
+        onSelectSheet={(sheetId) => {
+          if (sheetId === disabledSheetId) return;
+          if (onSelectSheetOverride) {
+            onSelectSheetOverride(sheetId);
+            return;
+          }
+          if (!isFocusedPane) onFocusPane?.();
+          setActiveSheet(sheetId);
+        }}
+        onAddSheet={(templateId) => {
+          if (!isFocusedPane) onFocusPane?.();
+          const newId = addWorksheet(undefined, templateId);
+          if (onSelectSheetOverride && newId) {
+            onSelectSheetOverride(newId);
+          }
+        }}
         onRenameSheet={renameWorksheet}
         onDuplicateSheet={duplicateWorksheet}
         onDeleteSheet={deleteWorksheet}
@@ -968,7 +1023,7 @@ export function SheetWorkspace() {
       />
 
       {/* Floating Find & Replace Panel */}
-      <SheetFindReplacePanel />
+      {isFocusedPane && <SheetFindReplacePanel />}
 
       {/* Portaled Right-Click Context Menu */}
       {contextMenu && (
@@ -1046,7 +1101,7 @@ export function SheetWorkspace() {
         />
       )}
 
-      <SheetPrintPreviewDialog />
+      {isFocusedPane && <SheetPrintPreviewDialog />}
     </div>
   );
 }

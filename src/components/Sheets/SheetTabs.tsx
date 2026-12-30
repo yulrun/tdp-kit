@@ -29,6 +29,7 @@ const TAB_COLOR_SWATCHES = [
 export interface SheetTabsProps {
   sheets: SWorksheet[];
   activeSheetId: string;
+  disabledSheetId?: string;
   onSelectSheet: (sheetId: string) => void;
   onAddSheet: (templateId?: string) => void;
   onRenameSheet: (sheetId: string, nextName: string) => void;
@@ -41,6 +42,7 @@ export interface SheetTabsProps {
 export function SheetTabs({
   sheets,
   activeSheetId,
+  disabledSheetId,
   onSelectSheet,
   onAddSheet,
   onRenameSheet,
@@ -148,25 +150,40 @@ export function SheetTabs({
         </button>
         {showListMenu && (
           <div className="absolute bottom-[28px] left-0 z-50 min-w-[160px] max-w-[240px] rounded border border-[#C8C6C4] bg-white py-1 shadow-lg">
-            {sheets.map((ws) => (
-              <button
-                key={ws.id}
-                type="button"
-                onClick={() => {
-                  onSelectSheet(ws.id);
-                  setShowListMenu(false);
-                }}
-                className={`flex w-full items-center gap-2 px-2.5 py-1 text-left text-[11px] hover:bg-[#E7F2EB] ${
-                  ws.id === activeSheetId ? 'font-semibold text-[#185A36]' : 'text-[#323130]'
-                }`}
-              >
-                <span
-                  className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: ws.tabColor ?? '#C8C6C4' }}
-                />
-                <span className="truncate">{ws.name}</span>
-              </button>
-            ))}
+            {sheets.map((ws) => {
+              const isDisabled = ws.id === disabledSheetId;
+              return (
+                <button
+                  key={ws.id}
+                  type="button"
+                  disabled={isDisabled}
+                  title={isDisabled ? `${ws.name} — Already open in other pane` : ws.name}
+                  onClick={() => {
+                    if (isDisabled) return;
+                    onSelectSheet(ws.id);
+                    setShowListMenu(false);
+                  }}
+                  className={`flex w-full items-center gap-2 px-2.5 py-1 text-left text-[11px] ${
+                    isDisabled
+                      ? 'cursor-not-allowed text-[#A19F9D] opacity-55'
+                      : ws.id === activeSheetId
+                        ? 'font-semibold text-[#185A36] hover:bg-[#E7F2EB]'
+                        : 'text-[#323130] hover:bg-[#E7F2EB]'
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: ws.tabColor ?? '#C8C6C4' }}
+                  />
+                  <span className="min-w-0 flex-1 truncate">{ws.name}</span>
+                  {isDisabled && (
+                    <span className="shrink-0 text-[9.5px] text-[#8A8886]">
+                      Open in other pane
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -223,14 +240,21 @@ export function SheetTabs({
       >
         {sheets.map((ws, idx) => {
           const isActive = ws.id === activeSheetId;
+          const isDisabled = ws.id === disabledSheetId;
           const isEditing = editingSheetId === ws.id;
           const showDropBefore = draggingId !== null && dropTargetIdx === idx && draggingId !== ws.id;
 
           return (
             <div
               key={ws.id}
-              draggable={!isEditing}
+              draggable={!isEditing && !isDisabled}
+              aria-disabled={isDisabled || undefined}
+              title={isDisabled ? `${ws.name} — Already open in other pane` : undefined}
               onDragStart={(e) => {
+                if (isDisabled) {
+                  e.preventDefault();
+                  return;
+                }
                 setDraggingId(ws.id);
                 setMenuState(null);
                 e.dataTransfer.effectAllowed = 'move';
@@ -258,22 +282,33 @@ export function SheetTabs({
                 setDraggingId(null);
                 setDropTargetIdx(null);
               }}
-              onClick={() => onSelectSheet(ws.id)}
-              onDoubleClick={() => startRename(ws)}
+              onClick={() => {
+                if (isDisabled) return;
+                onSelectSheet(ws.id);
+              }}
+              onDoubleClick={() => {
+                if (isDisabled) return;
+                startRename(ws);
+              }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
+                if (isDisabled) return;
                 onSelectSheet(ws.id);
                 openMenuAt(ws.id, e.clientX, e.clientY);
               }}
-              className={`group relative flex h-[25px] shrink-0 cursor-pointer items-center gap-1 rounded-b-[2px] border-x border-b px-2.5 text-[11px] transition-colors ${
-                isActive
-                  ? 'border-[#C8C6C4] bg-white font-semibold text-[#185A36]'
-                  : 'border-transparent bg-[#E8E6E4] text-[#323130] hover:bg-[#DFDDDB]'
+              className={`group relative flex h-[25px] shrink-0 items-center gap-1 rounded-b-[2px] border-x border-b px-2.5 text-[11px] transition-colors ${
+                isDisabled
+                  ? 'cursor-not-allowed border-transparent bg-[#EBE9E7] text-[#A19F9D] opacity-60'
+                  : isActive
+                    ? 'cursor-pointer border-[#C8C6C4] bg-white font-semibold text-[#185A36]'
+                    : 'cursor-pointer border-transparent bg-[#E8E6E4] text-[#323130] hover:bg-[#DFDDDB]'
               } ${draggingId === ws.id ? 'opacity-50' : ''}`}
               style={{
-                borderBottomWidth: isActive || ws.tabColor ? '3px' : undefined,
-                borderBottomColor: ws.tabColor ?? (isActive ? '#217346' : undefined),
+                borderBottomWidth: !isDisabled && (isActive || ws.tabColor) ? '3px' : undefined,
+                borderBottomColor: isDisabled
+                  ? undefined
+                  : (ws.tabColor ?? (isActive ? '#217346' : undefined)),
               }}
             >
               {showDropBefore && (
@@ -301,7 +336,7 @@ export function SheetTabs({
                 <span className="max-w-[140px] truncate">{ws.name}</span>
               )}
 
-              {!isEditing && (
+              {!isEditing && !isDisabled && (
                 <button
                   type="button"
                   title={`Actions for ${ws.name}`}
