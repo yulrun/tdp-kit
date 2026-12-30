@@ -1618,8 +1618,8 @@ function resolveShapePaint(doc: VDocument, shape: VShape): {
   const linePattern = Math.round(readShapeNum(doc, shape, 'LinePattern', 1));
   const rawLineColor = resolveShapeCell(doc, shape, 'LineColor')?.cell?.value;
   const stroke = linePattern === 0 ? 'none' : resolveColor(doc, rawLineColor, '#000000');
-  const rawLineWeight = readShapeNum(doc, shape, 'LineWeight', 0.75 / PT_PER_IN);
-  const strokeWidthIn = rawLineWeight > 0 ? rawLineWeight : 0.75 / PT_PER_IN;
+  const rawLineWeight = readShapeNum(doc, shape, 'LineWeight', 1 / PT_PER_IN);
+  const strokeWidthIn = rawLineWeight > 0 ? rawLineWeight : 1 / PT_PER_IN;
   const lineTrans = Math.max(0, Math.min(1, readShapeNum(doc, shape, 'LineColorTrans', 0)));
   const strokeOpacity = 1 - lineTrans;
   const dashRatios = getLineDashRatios(linePattern);

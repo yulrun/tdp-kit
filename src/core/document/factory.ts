@@ -192,7 +192,7 @@ export const VISIO_FACTORY_SHAPE_CELLS: Record<string, VCell> = {
   EndY: createCell('EndY', 0, { unit: 'IN' }),
 
   // Line Format
-  LineWeight: createCell('LineWeight', 0.75 * PT_TO_IN, { unit: 'PT', formula: '0.75 pt' }),
+  LineWeight: createCell('LineWeight', 1 * PT_TO_IN, { unit: 'PT', formula: '1 pt' }),
   LineColor: createCell('LineColor', '#000000', { unit: 'COLOR' }),
   LinePattern: createCell('LinePattern', 1, { unit: 'NUM' }),
   Rounding: createCell('Rounding', 0, { unit: 'IN' }),
@@ -648,7 +648,7 @@ export function createDefaultStyleSheets(): Record<number, VStyleSheet> {
       textStyle: 0,
       sheet: {
         cells: {
-          LineWeight: createCell('LineWeight', 0.75 * PT_TO_IN, { unit: 'PT', formula: '0.75 pt' }),
+          LineWeight: createCell('LineWeight', 1 * PT_TO_IN, { unit: 'PT', formula: '1 pt' }),
           LineColor: createCell('LineColor', '#000000', { unit: 'COLOR' }),
           LinePattern: createCell('LinePattern', 1, { unit: 'NUM' }),
           FillForegnd: createCell('FillForegnd', '#FFFFFF', { unit: 'COLOR' }),
@@ -888,7 +888,7 @@ export function createConnectorShape(options: CreateConnectorShapeOptions): VSha
     height,
     angle,
     lineColor: options.lineColor ?? '#000000',
-    lineWeightPt: options.lineWeightPt ?? 0.75,
+    lineWeightPt: options.lineWeightPt ?? 1,
     geometry: 'line',
     cells: connectorCells,
     text: options.text,

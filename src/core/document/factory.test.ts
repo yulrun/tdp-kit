@@ -70,9 +70,9 @@ describe('Visio factory constant tables', () => {
     expect(cells.Angle.unit).toBe('RAD');
 
     // Line format
-    expect(cells.LineWeight.numericValue).toBeCloseTo(0.75 / 72, 10);
-    expect(cells.LineWeight.value).toBe('0.0104166667');
-    expect(cells.LineWeight.formula).toBe('0.75 pt');
+    expect(cells.LineWeight.numericValue).toBeCloseTo(1 / 72, 10);
+    expect(cells.LineWeight.value).toBe('0.0138888889');
+    expect(cells.LineWeight.formula).toBe('1 pt');
     expect(cells.LineColor.value).toBe('#000000');
     expect(cells.LinePattern.numericValue).toBe(1);
     expect(cells.BeginArrowSize.numericValue).toBe(2);

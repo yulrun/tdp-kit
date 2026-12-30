@@ -938,7 +938,7 @@ function buildGluedConnector(
     endX: toX,
     endY: toY,
     lineColor: color,
-    lineWeightPt: 0.75,
+    lineWeightPt: 1,
     beginArrow: 0,
     endArrow: 0,
     routeStyle,
@@ -5304,7 +5304,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       const shapeHasVisibleLine = (d: VDocument, shape: VShape): boolean => {
         const linePattern = readResolvedNum(d, shape, 'LinePattern', 1);
         if (Math.round(linePattern) === 0) return false;
-        const lineWeight = readResolvedNum(d, shape, 'LineWeight', 0.75 / 72);
+        const lineWeight = readResolvedNum(d, shape, 'LineWeight', 1 / 72);
         if (lineWeight <= 0) return false;
         const geomSections = getGeometrySections(d, shape);
         if (geomSections.length > 0 && geomSections.every((sec) => cellIsTruthy(sec.cells.NoLine))) {
@@ -5629,7 +5629,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
 
       const hasVisibleLine = (d: VDocument, shape: VShape): boolean => {
         if (Math.round(readResolvedNum(d, shape, 'LinePattern', 1)) === 0) return false;
-        if (readResolvedNum(d, shape, 'LineWeight', 0.75 / 72) <= 0) return false;
+        if (readResolvedNum(d, shape, 'LineWeight', 1 / 72) <= 0) return false;
         const geomSections = getGeometrySections(d, shape);
         return !(geomSections.length > 0 && geomSections.every((sec) => cellIsTruthy(sec.cells.NoLine)));
       };
@@ -5865,7 +5865,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
 
       const hasVisibleLine = (d: VDocument, shape: VShape): boolean => {
         if (Math.round(readResolvedNum(d, shape, 'LinePattern', 1)) === 0) return false;
-        if (readResolvedNum(d, shape, 'LineWeight', 0.75 / 72) <= 0) return false;
+        if (readResolvedNum(d, shape, 'LineWeight', 1 / 72) <= 0) return false;
         const geomSections = getGeometrySections(d, shape);
         return !(geomSections.length > 0 && geomSections.every((sec) => cellIsTruthy(sec.cells.NoLine)));
       };

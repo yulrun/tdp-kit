@@ -73,7 +73,7 @@ function collectMinimapPaths(
     const chain = parentChain.length === 0 ? [shape] : [...parentChain, shape];
     const linePattern = readNum(doc, shape, 'LinePattern', 1);
     const lineColor = resolveColor(doc, shape, 'LineColor', '#2B579A');
-    const weightIn = readNum(doc, shape, 'LineWeight', 0.75 / 72);
+    const weightIn = readNum(doc, shape, 'LineWeight', 1 / 72);
     const roundingIn = Math.max(0, readNum(doc, shape, 'Rounding', 0));
 
     if (isConnectorShape(doc, shape)) {

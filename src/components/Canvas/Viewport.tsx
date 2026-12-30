@@ -1676,7 +1676,7 @@ export function Viewport() {
               endX: state.current.x,
               endY: state.current.y,
               lineColor: '#000000',
-              lineWeightPt: 0.75,
+              lineWeightPt: 1,
               beginArrow: 0,
               endArrow: 0,
               routeStyle: routeCode,
@@ -1746,7 +1746,7 @@ export function Viewport() {
               height: h,
               fillForegnd: '#FFFFFF',
               lineColor: '#000000',
-              lineWeightPt: 0.75,
+              lineWeightPt: 1,
               geometry: state.tool === 'rectangle' ? 'rect' : 'ellipse',
             });
             addShape(shape);
@@ -1761,7 +1761,7 @@ export function Viewport() {
               endX: state.current.x,
               endY: state.current.y,
               lineColor: '#000000',
-              lineWeightPt: 0.75,
+              lineWeightPt: 1,
               beginArrow: 0,
               endArrow: 0,
               routeStyle: 1,
@@ -1827,7 +1827,7 @@ export function Viewport() {
               height: sagitta,
               angle,
               lineColor: '#000000',
-              lineWeightPt: 0.75,
+              lineWeightPt: 1,
               geometry: 'none',
               cells: {
                 LocPinY: createCell('LocPinY', 0, { unit: 'IN', formula: '0 in' }),
@@ -1874,7 +1874,7 @@ export function Viewport() {
             width: w,
             height: h,
             lineColor: '#000000',
-            lineWeightPt: 0.75,
+            lineWeightPt: 1,
             geometry: 'none',
             cells: {
               FillPattern: createCell('FillPattern', 0, { unit: 'NUM' }),
@@ -3241,7 +3241,7 @@ export function Viewport() {
             height: 0.9,
             fillForegnd: '#FFFFFF',
             lineColor: '#000000',
-            lineWeightPt: 0.75,
+            lineWeightPt: 1,
             geometry: 'rect',
           }),
         );
@@ -3256,7 +3256,7 @@ export function Viewport() {
             height: 0.9,
             fillForegnd: '#FFFFFF',
             lineColor: '#000000',
-            lineWeightPt: 0.75,
+            lineWeightPt: 1,
             geometry: 'ellipse',
           }),
         );

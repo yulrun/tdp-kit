@@ -288,7 +288,7 @@ export function FormatShapePane({ embedded = false }: FormatShapePaneProps) {
   const linePattern = readNum(doc, shape, 'LinePattern', 1);
   const isNoLine = linePattern === 0;
   const lineColor = readColor(doc, shape, 'LineColor', '#000000');
-  const lineWeightIn = readNum(doc, shape, 'LineWeight', 0.75 / PT_PER_IN);
+  const lineWeightIn = readNum(doc, shape, 'LineWeight', 1 / PT_PER_IN);
   const lineWeightPt = Number((lineWeightIn * PT_PER_IN).toFixed(2));
   const roundingIn = readNum(doc, shape, 'Rounding', 0);
   const lineJumpCode = Math.round(readNum(doc, shape, 'ConLineJumpCode', 0));

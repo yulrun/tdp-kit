@@ -2414,7 +2414,7 @@ function ShapeRendererImpl({
       );
 
       const linePattern = Math.round(getResolvedNumber(doc, shape, 'LinePattern', 1));
-      const lineWeightIn = getResolvedNumber(doc, shape, 'LineWeight', 0.75 / 72);
+      const lineWeightIn = getResolvedNumber(doc, shape, 'LineWeight', 1 / 72);
       const strokeWidthPx = Math.max(0.75, lineWeightIn * SCREEN_DPI * zoom);
       const baseLineColor = resolveVisioColor(
         getResolvedString(doc, shape, 'LineColor', '#323130'),
@@ -2668,7 +2668,7 @@ function ShapeRendererImpl({
       if (!route) return null;
 
       const linePattern = Math.round(getResolvedNumber(doc, shape, 'LinePattern', 1));
-      const lineWeightIn = getResolvedNumber(doc, shape, 'LineWeight', 0.75 / 72);
+      const lineWeightIn = getResolvedNumber(doc, shape, 'LineWeight', 1 / 72);
       const strokeWidthPx = Math.max(0.75, lineWeightIn * SCREEN_DPI * zoom);
       const baseLineColor = resolveVisioColor(
         getResolvedString(doc, shape, 'LineColor', '#000000'),
@@ -2828,7 +2828,7 @@ function ShapeRendererImpl({
           layerState.opacity;
 
     const linePattern = Math.round(getResolvedNumber(doc, shape, 'LinePattern', 1));
-    const lineWeightIn = getResolvedNumber(doc, shape, 'LineWeight', 0.75 / 72);
+    const lineWeightIn = getResolvedNumber(doc, shape, 'LineWeight', 1 / 72);
     const strokeWidthPx = Math.max(0.5, lineWeightIn * SCREEN_DPI * zoom);
     const baseLineColor = resolveVisioColor(
       getResolvedString(doc, shape, 'LineColor', '#000000'),

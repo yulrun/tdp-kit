@@ -333,7 +333,7 @@ function shapeHasVisibleLine(doc: VDocument, shape: VShape): boolean {
   const lineWeight = parseNumericCell(
     resolvedLineWeight?.cell.value,
     resolvedLineWeight?.cell.numericValue,
-    0.75 * PT_TO_IN,
+    1 * PT_TO_IN,
   );
   if (lineWeight <= 0) return false;
 
@@ -715,7 +715,7 @@ export function Ribbon() {
   const currentLineWeightIn = parseNumericCell(
     resolvedLineWeight?.cell.value,
     resolvedLineWeight?.cell.numericValue,
-    0.75 * PT_TO_IN,
+    1 * PT_TO_IN,
   );
   const currentLineWeightPt = Number((currentLineWeightIn * 72).toFixed(2));
 
